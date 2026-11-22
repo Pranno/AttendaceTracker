@@ -6,7 +6,7 @@
 // kept as a suggestion to add by hand. A notification says what happened.
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
-import { backgroundNotifiedIds } from './gmailNative'
+import { backgroundNotifiedIds, backgroundPendingCount } from './gmailNative'
 import { categorize } from './deadlineCategory'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
 import { notifyNow } from './reminders'
@@ -53,6 +53,33 @@ export interface EmailCheckResult {
 export function describeFinds(list: Suggestion[]): string {
   const parts = list.slice(0, 2).map((s) => `${s.title}${s.date ? ` (due ${formatShort(s.date)})` : ''}`)
   return parts.join(', ') + (list.length > 2 ? ` +${list.length - 2} more` : '')
+}
+
+/** Why an email deadline was NOT added by itself (shown next to it). */
+export function whyNotAutoAdded(s: Suggestion, settings: AppData['settings'], collegeDomain: string | null): string | null {
+  if (settings.emailAutoAdd === false) return 'auto-add is off'
+  if (!s.date) return 'no date found'
+  const cats = settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
+  if (!cats.includes(s.category ?? 'other')) return s.category && s.category !== 'other' ? `${s.category} isn’t ticked in Settings` : 'not an exam, submission, form or college event'
+  if (settings.emailCollegeOnly !== false && s.from && !fromCollege(s.from, collegeDomain)) return `sent from outside your college (${/@([^>\s]+)/.exec(s.from)?.[1] ?? s.from})`
+  return null
+}
+
+const STATUS = 'at.gmail.autoStatus.v1'
+export interface AutoStatus { at: number; ok: boolean; text: string }
+export function lastAutoStatus(): AutoStatus | null {
+  try {
+    return JSON.parse(localStorage.getItem(STATUS) ?? 'null') as AutoStatus | null
+  } catch {
+    return null
+  }
+}
+function saveStatus(st: AutoStatus) {
+  try {
+    localStorage.setItem(STATUS, JSON.stringify(st))
+  } catch {
+    /* ignore */
+  }
 }
 
 /** Should this email suggestion go straight into the deadlines? */
@@ -118,10 +145,10 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
   if (opts.notify !== false && !firstRun && (newAdded.length || newReview.length)) {
     const title = newAdded.length
       ? `📬 Added ${newAdded.length} deadline${newAdded.length === 1 ? '' : 's'} from your email`
-      : `📬 ${newReview.length} new deadline${newReview.length === 1 ? '' : 's'} from your email`
+      : `📬 ${newReview.length} email deadline${newReview.length === 1 ? '' : 's'} to review`
     const body = newAdded.length
       ? `${describeFinds(newAdded)}.${newReview.length ? ` ${newReview.length} more to review in the app.` : ''}`
-      : `${describeFinds(newReview)}. Open the app to add ${newReview.length === 1 ? 'it' : 'them'}.`
+      : `${describeFinds(newReview)}. Not added yet — open Settings → College email to add ${newReview.length === 1 ? 'it' : 'them'}.`
     await notifyNow(title, body).catch(() => {})
   }
   for (const s of final) if (s.messageId) notified.add(s.messageId)
@@ -131,22 +158,31 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
   } catch {
     /* ignore */
   }
+  saveStatus({ at: Date.now(), ok: true, text: `checked ${msgs.length} emails — ${autoAdded.length} added, ${toReview.length} to review` })
   return { checked: msgs.length, fresh: final, autoAdded, reader, fallbackReason }
 }
 
-/** App start / back to the front: check Gmail if connected and not checked in the last 3 hours. */
+/** App start / back to the front: check Gmail if connected and not checked in
+ *  the last 3 hours — or straight away when the background check found new
+ *  college email (so tapping its notification really adds the deadlines). */
 export async function autoCheckEmail(data: AppData, api: EmailApi): Promise<void> {
-  if (!hasGmailSetup() || !(await isConnected())) return
-  let last = 0
+  if (running || !hasGmailSetup()) return
+  running = true
   try {
-    last = Number(localStorage.getItem(LAST_CHECK) ?? 0)
-  } catch {
-    /* ignore */
-  }
-  if (Date.now() - last < AUTO_CHECK_EVERY_MS) return
-  try {
+    if (!(await isConnected())) return
+    let last = 0
+    try {
+      last = Number(localStorage.getItem(LAST_CHECK) ?? 0)
+    } catch {
+      /* ignore */
+    }
+    const pending = await backgroundPendingCount()
+    if (pending === 0 && Date.now() - last < AUTO_CHECK_EVERY_MS) return
     await checkEmailForDeadlines(data, api, { notify: true })
-  } catch {
-    /* offline / signed out — try again next time */
+  } catch (e) {
+    saveStatus({ at: Date.now(), ok: false, text: e instanceof Error ? e.message : 'could not reach Gmail' })
+  } finally {
+    running = false
   }
 }
+let running = false

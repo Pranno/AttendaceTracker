@@ -154,6 +154,14 @@ public class GmailAuthPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod
+    public void pendingCount(PluginCall call) {
+        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
+        JSObject ret = new JSObject();
+        ret.put("count", prefs.getStringSet(GmailCheckWorker.KEY_NOTIFIED, new java.util.HashSet<>()).size());
+        call.resolve(ret);
+    }
+
     /** Ids the background check notified about; cleared so each is reported once. */
     @PluginMethod
     public void takeNotified(PluginCall call) {

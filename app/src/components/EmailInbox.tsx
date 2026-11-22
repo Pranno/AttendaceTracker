@@ -9,7 +9,8 @@ import { useApp } from '../data/store'
 import { formatShort, todayStr } from '../logic/dates'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
-import { checkEmailForDeadlines } from '../logic/emailCheck'
+import { checkEmailForDeadlines, lastAutoStatus, whyNotAutoAdded } from '../logic/emailCheck'
+import { collegeDomainOf } from '../logic/deadlineCategory'
 import { CATEGORY_LABEL } from '../logic/deadlineCategory'
 import { nativeSignIn, useNativeGmail } from '../logic/gmailNative'
 import {
@@ -221,6 +222,13 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
 
       {error && <p className="msg danger" style={{ margin: 0 }}>{error}</p>}
       {note && <p className="msg" style={{ margin: 0 }}>{note}</p>}
+      {connected && (() => {
+        const st = lastAutoStatus()
+        if (!st) return <p className="msg" style={{ margin: 0, fontSize: 12 }}>Automatic check: runs when you open the app (every 3 hours at most).</p>
+        const mins = Math.round((Date.now() - st.at) / 60000)
+        const ago = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`
+        return <p className={`msg ${st.ok ? '' : 'danger'}`} style={{ margin: 0, fontSize: 12 }}>Last check {ago}: {st.text}{st.ok ? '' : ' — will try again next time you open the app.'}</p>
+      })()}
 
       {/* suggestions list */}
       {newOnes.length === 0 && handled.length === 0 ? (
@@ -237,8 +245,21 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
                 <div className="msg">
                   Due {s.date ? formatShort(s.date) : '—'} · from {s.sourceSnippet.slice(0, 60)}
                 </div>
+                {(() => {
+                  const why = s.cameFrom === 'gmail' && s.messageId ? whyNotAutoAdded(s, data.settings, collegeDomainOf(email)) : null
+                  return why ? <div className="msg" style={{ fontSize: 12, opacity: 0.8 }}>Not added by itself: {why}</div> : null
+                })()}
+                {!s.date && (
+                  <label className="msg" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    Pick the date to add it:
+                    <input type="date" onChange={(e) => {
+                      const v = e.target.value
+                      if (v) setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (x.id === s.id ? { ...x, date: v } : x)) }))
+                    }} />
+                  </label>
+                )}
               </div>
-              <button className="btn small" title="Add as deadline" onClick={() => acceptSuggestion(s.id)}>
+              <button className="btn small" title="Add as deadline" disabled={!s.date} onClick={() => acceptSuggestion(s.id)}>
                 <Check size={14} /> Add
               </button>
               <button className="btn small ghost" title="Dismiss" onClick={() => dismissSuggestion(s.id)}>

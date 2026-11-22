@@ -158,7 +158,14 @@ function EmailAutoChecker() {
       if (document.visibilityState === 'visible') run()
     }
     document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', run)
+    // app left open: look again every 3 hours (autoCheckEmail skips if checked recently)
+    const timer = setInterval(run, 15 * 60 * 1000)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', run)
+      clearInterval(timer)
+    }
   }, [])
   return null
 }

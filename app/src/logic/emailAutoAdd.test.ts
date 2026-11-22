@@ -27,3 +27,13 @@ describe('older suggestions', () => {
     expect(shouldAutoAdd({ ...base, from: undefined }, settings, 'vupune.ac.in')).toBe(true)
   })
 })
+
+import { whyNotAutoAdded } from './emailCheck'
+describe('why not added', () => {
+  it('explains each case', () => {
+    expect(whyNotAutoAdded(base, settings, 'vupune.ac.in')).toBeNull()
+    expect(whyNotAutoAdded({ ...base, date: null }, settings, 'vupune.ac.in')).toBe('no date found')
+    expect(whyNotAutoAdded({ ...base, category: 'other' }, settings, 'vupune.ac.in')).toMatch(/not an exam/)
+    expect(whyNotAutoAdded({ ...base, from: 'a@unstop.com' }, settings, 'vupune.ac.in')).toMatch(/outside your college \(unstop.com\)/)
+  })
+})

@@ -76,6 +76,7 @@ export async function nativeSigningInfo(): Promise<{ packageName: string; sha1: 
 interface BackgroundPlugin {
   scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string }): Promise<void>
   takeNotified(): Promise<{ ids: string[] }>
+  pendingCount(): Promise<{ count: number }>
 }
 const GmailBg = registerPlugin<BackgroundPlugin>('GmailAuth')
 
@@ -96,5 +97,15 @@ export async function backgroundNotifiedIds(): Promise<string[]> {
     return (await GmailBg.takeNotified()).ids ?? []
   } catch {
     return []
+  }
+}
+
+/** How many college emails the background check told you about that the app hasn't read yet. */
+export async function backgroundPendingCount(): Promise<number> {
+  if (!useNativeGmail()) return 0
+  try {
+    return (await GmailBg.pendingCount()).count ?? 0
+  } catch {
+    return 0
   }
 }

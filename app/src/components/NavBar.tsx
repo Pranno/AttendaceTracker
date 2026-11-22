@@ -10,7 +10,7 @@ import { Archive, CalendarDays, CalendarRange, LayoutGrid, Plus, Settings2, SunM
 import type { LucideIcon } from 'lucide-react'
 import { Sheet } from './ui/parts'
 import { useApp } from '../data/store'
-import type { ClassType, DateStr } from '../data/model'
+import { slotMatchesBatch, type ClassType, type DateStr } from '../data/model'
 import { todayStr } from '../logic/dates'
 import PasteDeadlineSheet from './PasteDeadlineSheet'
 
@@ -116,7 +116,7 @@ function QuickAddSheet({
   onClose: () => void
   onOpenPaste: () => void
 }) {
-  const { data, addDeadline, addSlot } = useApp()
+  const { data, addDeadline, addSlot, updateSettings } = useApp()
   const today: DateStr = todayStr()
   const [kind, setKind] = useState<'reminder' | 'lecture' | 'deadline'>('deadline')
 
@@ -133,6 +133,37 @@ function QuickAddSheet({
   const [title, setTitle] = useState('')
   const [due, setDue] = useState(today)
   const [subjectId, setSubjectId] = useState('')
+
+  const [lectureMsg, setLectureMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+  function submitLecture() {
+    // Every problem used to be silent: the class was saved under the first
+    // subject, or saved but hidden (end before start, another batch, Sunday).
+    if (!subjectId) return setLectureMsg({ ok: false, text: 'Pick the subject first.' })
+    if (!(endTime > startTime)) return setLectureMsg({ ok: false, text: 'The end time must be after the start time.' })
+    const b = batch.trim().toUpperCase()
+    if (b && !slotMatchesBatch(b, data.settings.myBatch)) {
+      return setLectureMsg({ ok: false, text: `Batch ${b} isn’t your batch (${data.settings.myBatch}) — it would be hidden. Leave batch empty for a whole-class lecture.` })
+    }
+    const dup = data.slots.some((x) => x.weekday === weekday && x.startTime === startTime && x.subjectId === subjectId && x.validUntil === null)
+    if (dup) return setLectureMsg({ ok: false, text: `${DAYS[weekday - 1]} ${startTime} already has this class.` })
+    addSlot({
+      subjectId,
+      weekday,
+      startTime,
+      endTime,
+      type,
+      room: room.trim(),
+      teacher: teacher.trim(),
+      batch: b || undefined,
+      validFrom: today,
+      validUntil: null,
+    })
+    if (weekday === 7 && !data.settings.sundayClasses) updateSettings({ sundayClasses: true })
+    const subj = data.subjects.find((x) => x.id === subjectId)
+    setLectureMsg({ ok: true, text: `Added ${subj?.shortName ?? 'class'} every ${DAYS[weekday - 1]} ${startTime}–${endTime}. It’s on the Timetable and Calendar now.` })
+  }
 
   function submitDeadline() {
     if (!title.trim()) return
@@ -230,23 +261,8 @@ function QuickAddSheet({
             <label>Batch</label>
             <input value={batch} onChange={e=>setBatch(e.target.value)} placeholder={data.settings.myBatch || 'A1'} />
           </div>
-          <button className="primary big-btn" onClick={() => {
-            const sid = subjectId || data.subjects[0]?.id;
-            if (!sid) return;
-            addSlot({
-              subjectId: sid,
-              weekday,
-              startTime,
-              endTime,
-              type,
-              room: room.trim(),
-              teacher: teacher.trim(),
-              batch: batch.trim().toUpperCase() || undefined,
-              validFrom: today,
-              validUntil: null,
-            });
-            onClose();
-          }}>Add lecture</button>
+          {lectureMsg && <div className={`msg ${lectureMsg.ok ? '' : 'danger'}`} style={{ margin: '8px 0' }}>{lectureMsg.text}</div>}
+          <button className="primary big-btn" onClick={submitLecture}>Add lecture</button>
         </div>
       )}
 
