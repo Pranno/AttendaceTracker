@@ -35,6 +35,9 @@ export function categorize(...texts: (string | undefined)[]): DeadlineCategory {
   return 'other'
 }
 
+/** Java-compatible regex for emails that are never added by themselves. */
+export const EXCLUDE_PATTERN = `(?i)${OTHER.source}`
+
 /** Regex source (Java-compatible) for the background email check: subjects
  *  worth a notification for the chosen categories. */
 export function importantSubjectPattern(cats: DeadlineCategory[]): string {

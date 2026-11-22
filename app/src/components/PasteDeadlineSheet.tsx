@@ -94,7 +94,7 @@ export default function PasteDeadlineSheet({
         <textarea
           rows={4}
           style={{ width: '100%', resize: 'vertical' }}
-          placeholder={'Paste message here…\ne.g. "Maths submission of integration worksheet at 9 Nov"'}
+          placeholder="Paste the message here"
           value={text}
           onChange={(e) => setText(e.target.value)}
         />

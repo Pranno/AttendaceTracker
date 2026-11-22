@@ -362,7 +362,7 @@ function DeadlineForm({
           <label className="small-label">Title</label>
           <input
             value={draft.title}
-            placeholder="e.g. Maths submission"
+            placeholder="What is due"
             onChange={(e) => setDraft((x) => ({ ...x, title: e.target.value }))}
           />
         </div>

@@ -209,7 +209,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <textarea
             rows={4}
-            placeholder="Paste the email body here — lines with dates become suggestions."
+            placeholder="Paste the email here"
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             style={{ width: '100%', resize: 'vertical' }}
@@ -224,7 +224,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
       {note && <p className="msg" style={{ margin: 0 }}>{note}</p>}
       {connected && (() => {
         const st = lastAutoStatus()
-        if (!st) return <p className="msg" style={{ margin: 0, fontSize: 12 }}>Automatic check: runs when you open the app (every 3 hours at most).</p>
+        if (!st) return <p className="msg" style={{ margin: 0, fontSize: 12 }}>Automatic check: runs every hour.</p>
         const mins = Math.round((Date.now() - st.at) / 60000)
         const ago = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`
         return <p className={`msg ${st.ok ? '' : 'danger'}`} style={{ margin: 0, fontSize: 12 }}>Last check {ago}: {st.text}{st.ok ? '' : ' — will try again next time you open the app.'}</p>

@@ -298,7 +298,7 @@ function NotesPart({ subject }: { subject: Subject }) {
   const composer = (
     <div className="card note-composer">
       <textarea
-        placeholder="Paste or type something to keep…"
+        placeholder="Write a note"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         rows={draft.split('\n').length > 3 ? 6 : 3}
@@ -708,7 +708,7 @@ function LinksPart({ subject }: { subject: Subject }) {
 
       <SectionTitle>ADD A LINK</SectionTitle>
       <div className="card">
-        <input type="url" inputMode="url" placeholder="Paste the link (https://…)" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <input type="url" inputMode="url" placeholder="Link" value={url} onChange={(e) => setUrl(e.target.value)} />
         <input placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} style={{ marginTop: 8 }} />
         {err && <div className="msg" style={{ color: 'var(--danger)', marginTop: 6 }}>{err}</div>}
         <button className="primary" style={{ width: '100%', marginTop: 8 }} onClick={add} disabled={!url.trim()}>

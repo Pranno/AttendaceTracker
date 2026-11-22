@@ -138,16 +138,17 @@ public class GmailAuthPlugin extends Plugin {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         String pattern = call.getString("pattern", "");
         String domain = call.getString("domain", "");
+        String exclude = call.getString("exclude", "");
         android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
         prefs.edit().putString(GmailCheckWorker.KEY_PATTERN, pattern).putString(GmailCheckWorker.KEY_DOMAIN, domain == null ? "" : domain)
-            .apply();
+            .putString(GmailCheckWorker.KEY_EXCLUDE, exclude == null ? "" : exclude).apply();
         if (prefs.getLong(GmailCheckWorker.KEY_SINCE, 0) == 0) prefs.edit().putLong(GmailCheckWorker.KEY_SINCE, System.currentTimeMillis()).apply();
         WorkManager wm = WorkManager.getInstance(getContext());
-        if (enabled && pattern != null && !pattern.isEmpty()) {
+        if (enabled) {
             PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(GmailCheckWorker.class, 1, TimeUnit.HOURS)
                 .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build();
-            wm.enqueueUniquePeriodicWork("college-email-check", ExistingPeriodicWorkPolicy.UPDATE, req);
+            wm.enqueueUniquePeriodicWork("college-email-check", ExistingPeriodicWorkPolicy.KEEP, req);
         } else {
             wm.cancelUniqueWork("college-email-check");
         }
@@ -158,16 +159,27 @@ public class GmailAuthPlugin extends Plugin {
     public void pendingCount(PluginCall call) {
         android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
         JSObject ret = new JSObject();
-        ret.put("count", prefs.getStringSet(GmailCheckWorker.KEY_NOTIFIED, new java.util.HashSet<>()).size());
+        ret.put("count", prefs.getInt(GmailCheckWorker.KEY_REVIEW_PENDING, 0));
         call.resolve(ret);
     }
 
-    /** Ids the background check notified about; cleared so each is reported once. */
+    /** Deadlines the background check added while the app was closed; cleared once handed over. */
+    @PluginMethod
+    public void takeAdded(PluginCall call) {
+        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
+        String q = prefs.getString(GmailCheckWorker.KEY_ADDED, "[]");
+        prefs.edit().putString(GmailCheckWorker.KEY_ADDED, "[]").apply();
+        JSObject ret = new JSObject();
+        ret.put("items", q);
+        call.resolve(ret);
+    }
+
+    /** Ids the background check notified about; the app won't notify about these again. */
     @PluginMethod
     public void takeNotified(PluginCall call) {
         android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
         java.util.Set<String> ids = prefs.getStringSet(GmailCheckWorker.KEY_NOTIFIED, new java.util.HashSet<>());
-        prefs.edit().remove(GmailCheckWorker.KEY_NOTIFIED).apply();
+        prefs.edit().putInt(GmailCheckWorker.KEY_REVIEW_PENDING, 0).apply(); // the app has now read them
         JSObject ret = new JSObject();
         ret.put("ids", new com.getcapacitor.JSArray(ids));
         call.resolve(ret);

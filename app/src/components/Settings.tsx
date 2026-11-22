@@ -89,7 +89,7 @@ function DeadlinePaste() {
   return (
     <div className="paste-box" style={{ marginBottom: 16 }}>
       <textarea
-        placeholder={'Paste the WhatsApp / notice message here…\ne.g. "DSA assignment submission on 5/11"'}
+        placeholder="Paste the message here"
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
@@ -418,7 +418,7 @@ export default function Settings() {
           <input
             value={s.semesterName}
             onChange={(e) => updateSettings({ semesterName: e.target.value })}
-            placeholder="Semester 1"
+            placeholder="Semester name"
           />
           <div className="field-row">
             <div className="grow">
@@ -546,7 +546,7 @@ export default function Settings() {
         ))}
         <div className="card">
           <label>Label</label>
-          <input value={holLabel} onChange={(e) => setHolLabel(e.target.value)} placeholder="Diwali break / Mid-terms" />
+          <input value={holLabel} onChange={(e) => setHolLabel(e.target.value)} placeholder="Holiday name" />
           <div className="field-row">
             <div className="grow">
               <label className="small-label">From</label>
@@ -659,7 +659,7 @@ export default function Settings() {
 
           <div className="settings-sub">Automatic email check</div>
         <div className="card">
-          <div className="msg">Gmail is checked by itself when you open the app (at most every 3 hours). Deadlines in the ticked kinds are added straight away; everything else (scholarships, internships, competitions…) waits above for you to add.</div>
+          <div className="msg">Gmail is checked every hour — in the background on Android, and when you open the app. Deadlines in the ticked kinds are added straight away; everything else (scholarships, internships, competitions…) waits above for you to add.</div>
           <label className="row spread"><b>Add important deadlines automatically</b>
             <Toggle checked={s.emailAutoAdd !== false} onChange={(v) => updateSettings({ emailAutoAdd: v })} label="Auto-add" /></label>
           {(Object.keys(CATEGORY_LABEL) as DeadlineCategory[]).filter((c) => c !== 'other').map((c) => {
@@ -674,7 +674,7 @@ export default function Settings() {
           })}
           <label className="row spread"><span><b>Only from my college's email</b><div className="msg">Ignore these words in mail from outside senders.</div></span>
             <Toggle checked={s.emailCollegeOnly !== false} onChange={(v) => updateSettings({ emailCollegeOnly: v })} label="College only" /></label>
-          <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: about every hour, notifies you when an important college email arrives.</div></span>
+          <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: every hour, even with the app closed — adds important deadlines and tells you how many new emails need review.</div></span>
             <Toggle checked={s.emailBackgroundCheck !== false} onChange={(v) => updateSettings({ emailBackgroundCheck: v })} label="Background check" /></label>
         </div>
 
@@ -951,7 +951,7 @@ export function GmailSetup() {
           setClientId(e.target.value)
           setSaved(null)
         }}
-        placeholder="1234567890-xxxx.apps.googleusercontent.com"
+        placeholder="Client ID"
         spellCheck={false}
       />
       <div className="msg" style={{ margin: 0 }}>

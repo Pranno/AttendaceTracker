@@ -458,7 +458,7 @@ export default function Timetable() {
               <textarea
                 rows={6}
                 style={{ width: '100%', marginTop: 8 }}
-                placeholder={'Monday\t08:00-09:00\tA1 FE (P) PS 2408 …\nor CSV: Monday,08:00,09:00,A1,FE,P,PS,2408'}
+                placeholder="Paste the timetable text or CSV here"
                 value={importText}
                 onChange={(e) => { setImportText(e.target.value); runParse(e.target.value) }}
               />
@@ -603,12 +603,12 @@ export default function Timetable() {
       ))}
       <div className="card">
         <label>Short name (e.g. SDC)</label>
-        <input value={shortName} onChange={(e) => setShortName(e.target.value)} placeholder="SDC" />
+        <input value={shortName} onChange={(e) => setShortName(e.target.value)} placeholder="Short name" />
         <label>Full name</label>
         <input
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
-          placeholder="Statistics and Differential Calculus"
+          placeholder="Full subject name"
         />
         <div style={{ marginTop: 10 }}>
           <button className="primary" onClick={submitSubject}>
@@ -679,11 +679,11 @@ export default function Timetable() {
         <div className="row">
           <div className="grow">
             <label>Room</label>
-            <input value={room} onChange={(e) => setRoom(e.target.value)} placeholder="B-204" />
+            <input value={room} onChange={(e) => setRoom(e.target.value)} placeholder="Room no." />
           </div>
           <div className="grow">
             <label>Teacher</label>
-            <input value={teacher} onChange={(e) => setTeacher(e.target.value)} placeholder="Prof X" />
+            <input value={teacher} onChange={(e) => setTeacher(e.target.value)} placeholder="Teacher" />
           </div>
         </div>
 
@@ -691,7 +691,7 @@ export default function Timetable() {
         <input
           value={batch}
           onChange={(e) => setBatch(e.target.value)}
-          placeholder={data.settings.myBatch || 'A1'}
+          placeholder="Batch (optional)"
         />
 
         <div style={{ marginTop: 12 }}>
@@ -741,9 +741,9 @@ export default function Timetable() {
                       </div>
                       <div className="field-row">
                         <label>Room</label>
-                        <input value={editRoom} onChange={e => setEditRoom(e.target.value)} placeholder="B-204" />
+                        <input value={editRoom} onChange={e => setEditRoom(e.target.value)} placeholder="Room no." />
                         <label>Teacher</label>
-                        <input value={editTeacher} onChange={e => setEditTeacher(e.target.value)} placeholder="Prof X" />
+                        <input value={editTeacher} onChange={e => setEditTeacher(e.target.value)} placeholder="Teacher" />
                       </div>
                       <button className="primary" onClick={() => {
                         if (!editStart || !editEnd || editEnd <= editStart) {

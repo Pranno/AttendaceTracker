@@ -140,7 +140,7 @@ export default function App() {
 }
 
 /** New deadlines in Gmail (if connected): checked when the app starts and
- *  every time it comes back to the front, at most every 3 hours. Important
+ *  every time it comes back to the front, at most every hour. Important
  *  ones are added automatically; the rest become suggestions. */
 function EmailAutoChecker() {
   const app = useApp()
@@ -159,7 +159,7 @@ function EmailAutoChecker() {
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', run)
-    // app left open: look again every 3 hours (autoCheckEmail skips if checked recently)
+    // app left open: look again every hour (autoCheckEmail skips if checked recently)
     const timer = setInterval(run, 15 * 60 * 1000)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)

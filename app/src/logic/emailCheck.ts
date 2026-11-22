@@ -1,12 +1,12 @@
 // Check Gmail for new deadlines — used by the "Fetch from Gmail" button and
 // automatically when the app starts or comes back to the front (at most every
-// 3 hours). Deadlines in the categories chosen in Settings (exams,
+// hour). Deadlines in the categories chosen in Settings (exams,
 // submissions, official forms, college events — optionally only from the
 // college's own mail domain) are ADDED straight away; everything else is
 // kept as a suggestion to add by hand. A notification says what happened.
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
-import { backgroundNotifiedIds, backgroundPendingCount } from './gmailNative'
+import { backgroundNotifiedIds, backgroundPendingCount, takeBackgroundAdded } from './gmailNative'
 import { categorize } from './deadlineCategory'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
 import { notifyNow } from './reminders'
@@ -15,7 +15,7 @@ import { formatShort } from './dates'
 import { AUTO_ADD_DEFAULT, collegeDomainOf, fromCollege } from './deadlineCategory'
 
 const LAST_CHECK = 'at.gmail.lastAutoCheck.v1'
-export const AUTO_CHECK_EVERY_MS = 3 * 60 * 60 * 1000
+export const AUTO_CHECK_EVERY_MS = 60 * 60 * 1000
 
 export interface EmailApi {
   addSuggestions: (s: Suggestion[]) => void
@@ -92,7 +92,46 @@ export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], coll
   return true
 }
 
+/** Move deadlines the hourly background check added (app closed) into the
+ *  app's deadlines; returns the data as it is afterwards. */
+export async function importBackgroundAdds(data: AppData, api: EmailApi): Promise<AppData> {
+  const items = await takeBackgroundAdded()
+  if (!items.length) return data
+  const keys = new Set(data.deadlines.map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
+  const seen = new Set(data.suggestions.map((s) => s.messageId).filter(Boolean))
+  const sugs: Suggestion[] = []
+  const deadlines = [...data.deadlines]
+  for (const it of items) {
+    if (seen.has(it.messageId)) continue
+    seen.add(it.messageId)
+    const sug: Suggestion = {
+      id: `sug_${it.messageId}_bg`,
+      kind: 'deadline',
+      title: it.title,
+      date: it.dueDate,
+      sourceSnippet: `${it.title} — ${it.snippet}`.slice(0, 200),
+      cameFrom: 'gmail',
+      messageId: it.messageId,
+      from: it.from,
+      category: categorize(it.title, it.snippet),
+      status: 'added',
+    }
+    const key = `${it.dueDate}|${it.title.trim().toLowerCase()}`
+    if (!keys.has(key)) {
+      keys.add(key)
+      const id = `dl_${sug.id}`
+      api.addDeadline({ title: it.title, dueDate: it.dueDate, sourceText: sug.sourceSnippet }, id)
+      sug.autoDeadlineId = id
+      deadlines.push({ id, title: it.title, dueDate: it.dueDate, done: false, tentative: false, reminderDates: [] } as unknown as Deadline)
+    }
+    sugs.push(sug)
+  }
+  api.addSuggestions(sugs)
+  return { ...data, suggestions: [...data.suggestions, ...sugs], deadlines }
+}
+
 export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts: { notify?: boolean } = {}): Promise<EmailCheckResult> {
+  data = await importBackgroundAdds(data, api)
   const msgs = await fetchInbox(25)
   // only emails not seen before are read (saves the Smart reader's free limit)
   const seenIds = new Set(data.suggestions.map((s) => s.messageId).filter(Boolean))
@@ -142,14 +181,18 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
   const newAdded = autoAdded.filter(isNew)
   const toReview = final.filter((s) => s.status === 'new')
   const newReview = toReview.filter(isNew)
-  if (opts.notify !== false && !firstRun && (newAdded.length || newReview.length)) {
-    const title = newAdded.length
-      ? `📬 Added ${newAdded.length} deadline${newAdded.length === 1 ? '' : 's'} from your email`
-      : `📬 ${newReview.length} email deadline${newReview.length === 1 ? '' : 's'} to review`
-    const body = newAdded.length
-      ? `${describeFinds(newAdded)}.${newReview.length ? ` ${newReview.length} more to review in the app.` : ''}`
-      : `${describeFinds(newReview)}. Not added yet — open Settings → College email to add ${newReview.length === 1 ? 'it' : 'them'}.`
-    await notifyNow(title, body).catch(() => {})
+  const reviewEmails = new Set(newReview.map((s) => s.messageId ?? s.id)).size
+  if (opts.notify !== false && !firstRun && newAdded.length) {
+    await notifyNow(
+      `📬 Added ${newAdded.length} deadline${newAdded.length === 1 ? '' : 's'} from your email`,
+      `${describeFinds(newAdded)}.`,
+    ).catch(() => {})
+  }
+  if (opts.notify !== false && !firstRun && reviewEmails) {
+    await notifyNow(
+      `📬 ${reviewEmails} new email${reviewEmails === 1 ? '' : 's'} need review`,
+      `Open Settings → College email to add or dismiss ${reviewEmails === 1 ? 'it' : 'them'}.`,
+    ).catch(() => {})
   }
   for (const s of final) if (s.messageId) notified.add(s.messageId)
   saveNotified(notified)
@@ -163,13 +206,15 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
 }
 
 /** App start / back to the front: check Gmail if connected and not checked in
- *  the last 3 hours — or straight away when the background check found new
+ *  the last hour — or straight away when the background check found new
  *  college email (so tapping its notification really adds the deadlines). */
 export async function autoCheckEmail(data: AppData, api: EmailApi): Promise<void> {
   if (running || !hasGmailSetup()) return
   running = true
   try {
     if (!(await isConnected())) return
+    // deadlines the hourly background check added while the app was closed
+    data = await importBackgroundAdds(data, api)
     let last = 0
     try {
       last = Number(localStorage.getItem(LAST_CHECK) ?? 0)

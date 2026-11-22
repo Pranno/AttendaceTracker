@@ -196,7 +196,7 @@ function SubjectsEditor({ sem, onChange }: { sem: CgpaSemester; onChange: (p: Pa
             onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
           />
           <input
-            style={{ width: 64 }} type="number" min={0} placeholder="Cr" value={r.credits || ''}
+            style={{ width: 64 }} type="number" min={0} placeholder="Credits" value={r.credits || ''}
             onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, credits: Number(e.target.value) } : x)))}
           />
           <select

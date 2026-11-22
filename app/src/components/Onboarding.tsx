@@ -146,7 +146,7 @@ export default function Onboarding({ onDone }: { onDone: (goTo: Tab) => void }) 
         <p className="onb-sub">Classes are counted from the start date, and the monthly plan runs to the end date. You can change these any time in Settings.</p>
         <label className="onb-field">
           <span>Semester name <em>(optional)</em></span>
-          <input value={semName} onChange={(e) => setSemName(e.target.value)} placeholder="e.g. Semester 1, 2026–27" />
+          <input value={semName} onChange={(e) => setSemName(e.target.value)} placeholder="Semester name" />
         </label>
         <div className="onb-two">
           <label className="onb-field">

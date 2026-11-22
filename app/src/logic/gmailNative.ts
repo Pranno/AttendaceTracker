@@ -4,7 +4,7 @@
 
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { AppSettings } from '../data/model'
-import { AUTO_ADD_DEFAULT, collegeDomainOf, importantSubjectPattern } from './deadlineCategory'
+import { AUTO_ADD_DEFAULT, EXCLUDE_PATTERN, collegeDomainOf, importantSubjectPattern } from './deadlineCategory'
 
 interface GmailAuthPlugin {
   signingInfo(): Promise<{ packageName: string; sha1: string }>
@@ -74,7 +74,8 @@ export async function nativeSigningInfo(): Promise<{ packageName: string; sha1: 
 }
 
 interface BackgroundPlugin {
-  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string }): Promise<void>
+  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string; exclude: string }): Promise<void>
+  takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
   pendingCount(): Promise<{ count: number }>
 }
@@ -86,8 +87,8 @@ export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<v
   const st = await nativeStatus()
   const enabled = st.connected && settings.emailBackgroundCheck !== false
   const domain = settings.emailCollegeOnly !== false ? collegeDomainOf(st.email) ?? '' : ''
-  const pattern = importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
-  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain }).catch(() => {})
+  const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
+  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain, exclude: EXCLUDE_PATTERN }).catch(() => {})
 }
 
 /** Email ids the background check already sent a notification about (cleared once read). */
@@ -107,5 +108,17 @@ export async function backgroundPendingCount(): Promise<number> {
     return (await GmailBg.pendingCount()).count ?? 0
   } catch {
     return 0
+  }
+}
+
+export interface BackgroundAdded { messageId: string; title: string; dueDate: string; from: string; snippet: string }
+/** Deadlines the hourly background check added while the app was closed. */
+export async function takeBackgroundAdded(): Promise<BackgroundAdded[]> {
+  if (!useNativeGmail()) return []
+  try {
+    const r = await GmailBg.takeAdded()
+    return JSON.parse(r.items || '[]') as BackgroundAdded[]
+  } catch {
+    return []
   }
 }

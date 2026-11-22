@@ -195,7 +195,7 @@ function QuickAddSheet({
       {kind === 'deadline' && (
         <div>
           <label className="small-label">What is due?</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Maths worksheet" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What is due" />
           <div className="field-row">
             <div className="grow">
               <label className="small-label">Due date</label>
@@ -253,13 +253,13 @@ function QuickAddSheet({
           </div>
           <div className="field-row">
             <label>Room</label>
-            <input value={room} onChange={e=>setRoom(e.target.value)} placeholder="B-204" />
+            <input value={room} onChange={e=>setRoom(e.target.value)} placeholder="Room no." />
             <label>Teacher</label>
-            <input value={teacher} onChange={e=>setTeacher(e.target.value)} placeholder="Prof X" />
+            <input value={teacher} onChange={e=>setTeacher(e.target.value)} placeholder="Teacher" />
           </div>
           <div className="field-row">
             <label>Batch</label>
-            <input value={batch} onChange={e=>setBatch(e.target.value)} placeholder={data.settings.myBatch || 'A1'} />
+            <input value={batch} onChange={e=>setBatch(e.target.value)} placeholder="Batch (optional)" />
           </div>
           {lectureMsg && <div className={`msg ${lectureMsg.ok ? '' : 'danger'}`} style={{ margin: '8px 0' }}>{lectureMsg.text}</div>}
           <button className="primary big-btn" onClick={submitLecture}>Add lecture</button>
