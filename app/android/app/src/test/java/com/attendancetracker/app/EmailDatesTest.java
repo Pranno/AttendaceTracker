@@ -58,4 +58,11 @@ public class EmailDatesTest {
         is("Vacation ends: exam form submission by 6 Jan", "2027-01-06");
         assertEquals(Collections.emptyList(), dates("hello"));
     }
+
+    @Test
+    public void senderAddressAndWordCount() {
+        assertEquals("spam@x.com", EmailDates.address("exams@college.ac.in <spam@x.com>"));
+        assertEquals("a@college.ac.in", EmailDates.address("a@college.ac.in"));
+        assertEquals(2, EmailDates.count(Pattern.compile("(?i)scholarship"), "Scholarship open. The scholarship is"));
+    }
 }

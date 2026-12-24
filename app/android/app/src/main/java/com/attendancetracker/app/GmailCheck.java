@@ -59,7 +59,8 @@ final class GmailCheck {
     static final String KEY_EXCLUDE = "exclude";
     static final String KEY_HOLIDAY = "holiday";
     static final String KEY_TASK = "task";
-    static final String KEY_DOMAIN = "domain";
+    /** Who counts as the college (missing = anyone, "only from my college" is off). */
+    static final String KEY_SENDER = "sender";
     static final String KEY_SINCE = "sinceMs";
     static final String KEY_NOTIFIED = "notifiedIds";
     static final String KEY_ADDED = "addedQueue";
@@ -177,7 +178,7 @@ final class GmailCheck {
         Pattern exclude = patternOf(prefs, KEY_EXCLUDE);
         Pattern holiday = patternOf(prefs, KEY_HOLIDAY);
         Pattern task = patternOf(prefs, KEY_TASK);
-        String domain = prefs.getString(KEY_DOMAIN, "");
+        Pattern sender = patternOf(prefs, KEY_SENDER);
         List<String> added = new ArrayList<>();
         int review = 0;
         if (msgs != null) {
@@ -199,7 +200,6 @@ final class GmailCheck {
                 }
                 String subject = header(m, "Subject").replaceAll("(?i)^\\s*((re|fwd?|fw)\\s*:\\s*)+", "").trim();
                 String fromRaw = header(m, "From");
-                String from = fromRaw.toLowerCase(Locale.ROOT);
                 String body = bodyText(m.optJSONObject("payload"));
                 if (body.isEmpty()) body = m.optString("snippet", "");
                 if (body.length() > 6000) body = body.substring(0, 6000);
@@ -208,8 +208,10 @@ final class GmailCheck {
                 if (found.dates.isEmpty()) continue; // nothing with a date to act on
                 String due = found.dates.get(0); // the app reads the email in full when it opens
                 int more = found.dates.size() - 1;
-                boolean college = domain == null || domain.isEmpty() || from.contains("@" + domain) || from.contains("." + domain);
-                boolean junk = exclude != null && exclude.matcher(subject + "\n" + found.lines).find();
+                boolean college = sender == null || sender.matcher(EmailDates.address(fromRaw)).find();
+                // scholarships, internships, competitions…: named where it matters, or what the email is about
+                boolean junk = exclude != null
+                    && (exclude.matcher(subject + "\n" + found.lines).find() || EmailDates.count(exclude, body) >= 2);
                 boolean wanted = important != null && important.matcher(subject).find();
                 if (wanted && college && !junk) {
                     String title = subject.isEmpty() ? "Email deadline" : (subject.length() > 90 ? subject.substring(0, 90) : subject);

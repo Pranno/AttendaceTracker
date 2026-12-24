@@ -32,7 +32,7 @@ const ITEM_SCHEMA = {
       type: 'string',
       enum: ['exam', 'submission', 'form', 'event', 'other'],
       description:
-        "exam = exams/tests/quizzes/vivas/hall tickets; submission = assignments, lab files, projects, reports, presentations; form = the college's own official forms, registrations and fee payments (exam form, course/elective registration, college fees); event = the college's own events and festivals (fest, annual day, convocation, orientation); other = everything else, e.g. scholarships, internships, jobs, outside competitions/hackathons, webinars, promotions",
+        "exam = exams/tests/quizzes/vivas/hall tickets; submission = assignments, lab files, projects, reports, presentations; form = the college's own official forms, registrations and fee payments (exam form, course/elective registration, college fees); event = the college's own events and festivals (fest, annual day, convocation, orientation); other = everything else, e.g. scholarships, internships, jobs, outside competitions/hackathons, webinars, promotions — even if a form has to be filled or the college forwarded it",
     },
   },
   required: ['title', 'dueDate', 'sourceLine'],
@@ -187,7 +187,7 @@ export async function readDeadlines(
 /** Read many emails at once. Smart sends them all in one request. Dates
  *  without a year are worked out from the day each email was sent (`date`). */
 export async function readDeadlinesFromMessages(
-  messages: { id: string; text: string; date?: DateStr }[],
+  messages: { id: string; text: string; date?: DateStr; from?: string }[],
   today: DateStr,
   subjects: SubjectRef[],
   reader: DeadlineReader,
@@ -205,12 +205,17 @@ export async function readDeadlinesFromMessages(
       if (budget - body.length < 0) break
       budget -= body.length
       sent.add(m.id)
-      blocks.push(`=== EMAIL id=${m.id}${m.date ? ` sent=${m.date}` : ''} ===\n${body}`)
+      blocks.push(`=== EMAIL id=${m.id}${m.date ? ` sent=${m.date}` : ''} ===\n${m.from ? `From: ${m.from}\n` : ''}${body}`)
     }
     const ans = await readTextAsJson<{ emails?: { id?: string; deadlines?: RawItem[] }[] }>({
       text: blocks.join('\n\n'),
       prompt: `${instructions(today, subjects)}
-There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-MM-DD ===". For emails, work out "tomorrow", "next Monday" and dates without a year from the day that email was SENT, not from today; a date the email speaks of as already over stays in the past. Return the deadlines per email id; emails with none can be left out.`,
+There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-MM-DD ===". For emails, work out "tomorrow", "next Monday" and dates without a year from the day that email was SENT, not from today; a date the email speaks of as already over stays in the past.
+The category decides what goes straight into the student's deadlines, so judge it from the WHOLE email — sender, subject and what it is really about — not from words like "form" or "register" alone:
+- exam, submission, form and event are ONLY for the college's own academic and official business.
+- Scholarships, freeships, fellowships, financial aid, internships and jobs, placement drives, hackathons, competitions, webinars, paid or outside courses, newsletters and advertising are ALWAYS "other" — also when the college forwards them, and also when the student has to fill a form or register.
+- Leave advertising and newsletters out completely.
+Return the deadlines per email id; emails with none can be left out.`,
       schema: {
         type: 'object',
         properties: {
@@ -218,7 +223,7 @@ There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-M
             type: 'array',
             items: {
               type: 'object',
-              properties: { id: { type: 'string' }, deadlines: { type: 'array', items: ITEM_SCHEMA } },
+              properties: { id: { type: 'string' }, deadlines: { type: 'array', items: { ...ITEM_SCHEMA, required: [...ITEM_SCHEMA.required, 'category'] } } },
               required: ['id', 'deadlines'],
             },
           },

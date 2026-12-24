@@ -49,6 +49,8 @@ export interface AppSettings {
   emailAutoAddCategories?: ('exam' | 'submission' | 'form' | 'event' | 'other')[]
   /** Auto-add only emails from the college's own mail domain. */
   emailCollegeOnly?: boolean
+  /** The college's mail domain, for people who connect a personal Gmail. */
+  emailCollegeDomain?: string
   /** Android: check Gmail about every hour in the background and notify. */
   emailBackgroundCheck?: boolean
   /** F13: subject cards on Today show the next class room & teacher. */

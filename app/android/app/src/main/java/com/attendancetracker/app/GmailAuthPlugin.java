@@ -132,13 +132,13 @@ public class GmailAuthPlugin extends Plugin {
     public void scheduleBackgroundCheck(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         String pattern = call.getString("pattern", "");
-        String domain = call.getString("domain", "");
+        String sender = call.getString("sender", "");
         String exclude = call.getString("exclude", "");
         String holiday = call.getString("holiday", "");
         String task = call.getString("task", "");
         android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
         prefs.edit().putBoolean(GmailCheck.KEY_ENABLED, enabled)
-            .putString(GmailCheck.KEY_PATTERN, pattern).putString(GmailCheck.KEY_DOMAIN, domain == null ? "" : domain)
+            .putString(GmailCheck.KEY_PATTERN, pattern).putString(GmailCheck.KEY_SENDER, sender == null ? "" : sender)
             .putString(GmailCheck.KEY_EXCLUDE, exclude == null ? "" : exclude)
             .putString(GmailCheck.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheck.KEY_TASK, task == null ? "" : task).apply();
         if (enabled) EmailCheckAlarm.start(getContext());

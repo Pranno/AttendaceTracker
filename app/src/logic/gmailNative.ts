@@ -6,7 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { AppSettings } from '../data/model'
 import { TASK_RE } from './deadlines'
 import { HOLIDAY_RE } from './holidays'
-import { AUTO_ADD_DEFAULT, EXCLUDE_PATTERN, collegeDomainOf, importantSubjectPattern } from './deadlineCategory'
+import { AUTO_ADD_DEFAULT, EXCLUDE_PATTERN, collegeDomain, collegeSenderPattern, importantSubjectPattern } from './deadlineCategory'
 
 interface GmailAuthPlugin {
   signingInfo(): Promise<{ packageName: string; sha1: string }>
@@ -95,7 +95,7 @@ interface BackgroundPlugin {
   backgroundStatus(): Promise<BackgroundStatus>
   allowBackground(): Promise<BackgroundStatus>
   openAppSettings(): Promise<BackgroundStatus>
-  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string; exclude: string; holiday: string; task: string }): Promise<void>
+  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; sender: string; exclude: string; holiday: string; task: string }): Promise<void>
   takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
   pendingCount(): Promise<{ count: number }>
@@ -112,9 +112,9 @@ export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<v
     return // couldn't ask right now — that must not switch the hourly check off
   }
   const enabled = st.connected && settings.emailBackgroundCheck !== false
-  const domain = settings.emailCollegeOnly !== false ? collegeDomainOf(st.email) ?? '' : ''
+  const sender = settings.emailCollegeOnly !== false ? collegeSenderPattern(collegeDomain(settings, st.email)) : ''
   const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
-  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}` }).catch(() => {})
+  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, sender, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}` }).catch(() => {})
 }
 
 /** Tell the background check which emails the app just read, so it doesn't report them again. */

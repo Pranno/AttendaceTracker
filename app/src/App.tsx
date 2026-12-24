@@ -154,7 +154,7 @@ function EmailAutoChecker() {
   const s = app.data.settings
   useEffect(() => {
     if (s.onboarded) void syncBackgroundEmailCheck(latest.current.data.settings)
-  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly])
+  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly, s.emailCollegeDomain])
   useEffect(() => {
     const run = () => {
       const a = latest.current

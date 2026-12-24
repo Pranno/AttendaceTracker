@@ -10,7 +10,7 @@ import { formatShort, todayStr } from '../logic/dates'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import { checkEmailForDeadlines, emailApiOf, whyNotAutoAdded } from '../logic/emailCheck'
-import { collegeDomainOf } from '../logic/deadlineCategory'
+import { collegeDomain } from '../logic/deadlineCategory'
 import { CATEGORY_LABEL } from '../logic/deadlineCategory'
 import EmailCheckStatus from './EmailCheckStatus'
 import { nativeSignIn, syncBackgroundEmailCheck, useNativeGmail } from '../logic/gmailNative'
@@ -246,7 +246,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
                   Due {s.date ? formatShort(s.date) : '—'} · from {s.sourceSnippet.slice(0, 60)}
                 </div>
                 {(() => {
-                  const why = s.cameFrom === 'gmail' && s.messageId ? whyNotAutoAdded(s, data.settings, collegeDomainOf(email)) : null
+                  const why = s.cameFrom === 'gmail' && s.messageId ? whyNotAutoAdded(s, data.settings, collegeDomain(data.settings, email)) : null
                   return why ? <div className="msg" style={{ fontSize: 12, opacity: 0.8 }}>Not added by itself: {why}</div> : null
                 })()}
                 {!s.date && (

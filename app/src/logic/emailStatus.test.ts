@@ -46,6 +46,6 @@ describe('keeping the hourly check on', () => {
     expect(plugin.scheduleBackgroundCheck).not.toHaveBeenCalled()
     plugin.status.mockResolvedValueOnce({ connected: true, email: 'me@college.ac.in' })
     await syncBackgroundEmailCheck({} as never)
-    expect(plugin.scheduleBackgroundCheck).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, domain: 'college.ac.in' }))
+    expect(plugin.scheduleBackgroundCheck).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, sender: expect.stringContaining('college') }))
   })
 })

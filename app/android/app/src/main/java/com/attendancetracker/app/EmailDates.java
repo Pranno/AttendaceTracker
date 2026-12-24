@@ -149,6 +149,19 @@ final class EmailDates {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(c.getTime());
     }
 
+    /** "Name <x@college.ac.in>" → "x@college.ac.in": the address, not one written in the name. */
+    static String address(String from) {
+        int a = from.lastIndexOf('<'), b = from.lastIndexOf('>');
+        return a >= 0 && b > a ? from.substring(a + 1, b) : from;
+    }
+
+    static int count(Pattern p, String text) {
+        int n = 0;
+        Matcher m = p.matcher(text);
+        while (m.find()) n++;
+        return n;
+    }
+
     private static int num(String s) {
         return Integer.parseInt(s);
     }

@@ -128,6 +128,13 @@ describe('emails the background check added from', () => {
     await check()
     expect(list()).toEqual(['Exam form 2027-01-05'])
   })
+  it('go to review when the full email turns out to be about a scholarship', async () => {
+    gmail.background = [bg('x', 'Registration open', '2027-01-31')]
+    gmail.inbox = [mail('x', 'Registration open', 'Last date for registration is 31 Jan\nThis scholarship is for all. Scholarship amount 10000')]
+    await check()
+    expect(data.deadlines).toEqual([])
+    expect(data.suggestions).toMatchObject([{ status: 'new', category: 'other', date: '2027-01-31' }])
+  })
   it('are removed when the date was really in the past (older versions rolled it to next year)', async () => {
     gmail.background = [bg('x', 'DBMS exam results', '2027-11-05')]
     gmail.inbox = [mail('x', 'DBMS exam results', 'The DBMS exam was held on 5 Nov')]

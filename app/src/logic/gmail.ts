@@ -8,7 +8,7 @@
 
 import { extractDeadlines, type ExtractedDeadline } from './deadlines'
 import { readDeadlinesFromMessages, type DeadlineReader } from './smartDeadlines'
-import { categorize } from './deadlineCategory'
+import { emailCategory } from './deadlineCategory'
 import { fromDate, todayStr } from './dates'
 import { clearEncrypted, decryptJson, encryptJson } from './tokenCrypto'
 import { nativeSignOut, nativeStatus, nativeToken, useNativeGmail } from './gmailNative'
@@ -349,7 +349,7 @@ export async function parseMessagesWith(
   reader: DeadlineReader,
 ): Promise<{ parsed: ParsedMessage[]; reader: DeadlineReader; fallbackReason?: string }> {
   const res = await readDeadlinesFromMessages(
-    messages.map((m) => ({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n'), date: m.date })),
+    messages.map((m) => ({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n'), date: m.date, from: m.from })),
     todayStr(),
     subjects,
     reader,
@@ -374,7 +374,7 @@ export function toSuggestions(parsed: ParsedMessage[], existing: Suggestion[], s
         id: `sug_${p.message.id}_${i}`,
         kind: 'deadline',
         title: d.title,
-        category: d.category ?? categorize(d.title, d.sourceLine, p.message.subject),
+        category: emailCategory(d.category, { title: d.title, line: d.sourceLine, subject: p.message.subject, body: p.message.body }),
         from: p.message.from || undefined,
         subjectId: d.subjectHint ? idByShort.get(d.subjectHint.toUpperCase()) : undefined,
         date: d.dueDate,

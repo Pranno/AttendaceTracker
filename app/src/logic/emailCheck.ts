@@ -14,12 +14,11 @@
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
 import { backgroundNotifiedIds, backgroundPendingCount, noteAppCheck, takeBackgroundAdded, type BackgroundStatus } from './gmailNative'
-import { categorize } from './deadlineCategory'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
 import { notifyNow } from './reminders'
 import { deadlineReaderOf } from './smartDeadlines'
 import { formatShort, todayStr } from './dates'
-import { AUTO_ADD_DEFAULT, collegeDomainOf, fromCollege } from './deadlineCategory'
+import { AUTO_ADD_DEFAULT, categorize, collegeDomain as collegeDomainFor, emailCategory, fromCollege } from './deadlineCategory'
 
 const LAST_CHECK = 'at.gmail.lastAutoCheck.v1'
 export const AUTO_CHECK_EVERY_MS = 60 * 60 * 1000
@@ -245,7 +244,7 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
   const seenIds = new Set([...data.suggestions.map((s) => s.messageId), ...readIds].filter(Boolean))
   const unseen = msgs.filter((m) => half.has(m.id) || !seenIds.has(m.id))
   const { parsed, reader, fallbackReason } = await parseMessagesWith(unseen, data.subjects, deadlineReaderOf(data.settings))
-  const domain = collegeDomainOf(await connectedEmail().catch(() => null))
+  const domain = collegeDomainFor(data.settings, await connectedEmail().catch(() => null))
 
   // Dates that are already over are nothing to act on.
   const current = parsed
@@ -263,8 +262,9 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
     const mine = fresh.filter((s) => s.messageId === messageId)
     // older versions turned "was held on 5 Nov" into 5 Nov of NEXT year
     const wasPast = mine.length === 0 && p.items.some((i) => i.dueDate.slice(5) === bg.date?.slice(5))
-    if (untouched && (wasPast || mine.some((s) => shouldAutoAdd(s, data.settings, domain)))) {
-      // replace the rough one by the properly read ones (right title, subject, every date)
+    if (untouched && (wasPast || mine.length > 0)) {
+      // Replace the rough one by the properly read ones (right title, subject, every
+      // date). If it turns out to be a scholarship or the like, it goes to review.
       gone.add(dl.id)
       api.deleteDeadline?.(dl.id)
       api.dropSuggestions?.([bg.id])
@@ -299,7 +299,7 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
     const patch = new Map<string, Partial<Suggestion>>()
     for (const old of data.suggestions) {
       if (old.status !== 'new' || old.cameFrom !== 'gmail') continue
-      const withCat = old.category ? old : { ...old, category: categorize(old.title, old.sourceSnippet) }
+      const withCat = { ...old, category: emailCategory(old.category, { title: old.title, line: old.sourceSnippet }) }
       const r = tryAdd(withCat)
       if (r.status !== 'new' || r.category !== old.category) patch.set(old.id, { status: r.status, category: r.category, autoDeadlineId: r.autoDeadlineId })
     }
