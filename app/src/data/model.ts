@@ -34,10 +34,14 @@ export function conversionFor(conversions: Conversion[], date: DateStr, slotId: 
 export interface AppSettings {
   /** F1: minimum attendance percentage the user wants to keep (1–100, default 75). */
   threshold: number
-  /** F3: reminder lead time in days before a deadline (default 7). */
+  /** No longer used: the reminder steps are fixed (logic/due.ts). Kept for old backups. */
   reminderLeadDays: number
-  /** F3: time of day notifications arrive, HH:MM. */
+  /** Time of day of the "days left" reminders of deadlines without a time, HH:MM. */
   notificationTime: string
+  /** "Tomorrow's classes" notification: on unless false, and its time
+   *  (missing = same as notificationTime). */
+  classPreviewOn?: boolean
+  classPreviewTime?: string
   /** F4: evening "mark your attendance" reminder on/off and its time. */
   eveningReminderOn: boolean
   eveningReminderTime: string
@@ -218,6 +222,7 @@ export interface Deadline {
   dueDate: DateStr
   /** For a range: when it opens. */
   startDate?: DateStr
+  /** "17:00". Missing = no time given: to be finished the day before (logic/due.ts). */
   time?: string
   notes?: string
   tentative: boolean

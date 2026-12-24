@@ -59,6 +59,11 @@ describe('dates that are over', () => {
     await check()
     expect(data.deadlines).toEqual([])
   })
+  it('the time is read too: over once it has passed', async () => {
+    gmail.inbox = [mail('a', 'WAD', 'WAD report submission 24 Dec 9 am\nCN report submission 24 Dec 5 pm')]
+    await check()
+    expect(data.deadlines.map((d) => [d.title, d.dueDate, d.time])).toEqual([['CN report submission', '2026-12-24', '17:00']])
+  })
   it('today still counts', async () => {
     gmail.inbox = [mail('a', 'WAD', 'WAD assignment submission on 24 Dec')]
     await check()

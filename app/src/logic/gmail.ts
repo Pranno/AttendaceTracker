@@ -378,6 +378,7 @@ export function toSuggestions(parsed: ParsedMessage[], existing: Suggestion[], s
         from: p.message.from || undefined,
         subjectId: d.subjectHint ? idByShort.get(d.subjectHint.toUpperCase()) : undefined,
         date: d.dueDate,
+        time: d.time,
         sourceSnippet: `${p.message.subject ? p.message.subject + ' — ' : ''}${d.sourceLine}`.slice(0, 200),
         cameFrom: 'gmail',
         messageId: p.message.id,

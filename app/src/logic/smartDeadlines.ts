@@ -12,6 +12,7 @@ import { extractDeadlines, type ExtractedDeadline, type SubjectRef } from './dea
 import { hasGeminiKey, readTextAsJson } from './gemini'
 import { extractHolidays, type ExtractedHoliday } from './holidays'
 import { categorize } from './deadlineCategory'
+import { mentionsTime } from './timeText'
 
 export type DeadlineReader = 'standard' | 'smart'
 
@@ -24,6 +25,7 @@ const ITEM_SCHEMA = {
   properties: {
     title: { type: 'string', description: 'Short task title, e.g. "WAD lab file submission"' },
     dueDate: { type: 'string', description: 'Due date as YYYY-MM-DD' },
+    dueTime: { type: 'string', description: 'Time it is due as 24-hour HH:MM, ONLY if the message states one, else empty' },
     yearPrinted: { type: 'boolean', description: 'true if the message states the year of the due date' },
     subject: { type: 'string', description: 'Short name of the matching subject from the list, or empty' },
     sourceLine: { type: 'string', description: 'The sentence of the message that states this deadline' },
@@ -95,12 +97,13 @@ Extract EVERY dated item the student has to act on, of every kind, for example:
 Rules:
 - One item per distinct deadline. Skip anything with no date, and plain announcements with nothing to do.
 - dueDate as YYYY-MM-DD. Dates in these messages are day-first (05/11 = 5 November). Resolve "tomorrow", "next Monday", "this Friday" from today. If the year is not written, use the next such date on or after today and set yearPrinted to false.
-- title: short and specific (what + subject), not the whole sentence. No dates in the title.
+- dueTime: the exact time as 24-hour HH:MM ("5 pm" → 17:00, "midnight" at the end of the due day → 23:59). For a time window use the END for things handed in, registered or paid, and the START for exams, tests and events. If no time is written leave it empty — never guess one.
+- title: short and specific (what + subject), not the whole sentence. No dates or times in the title.
 - subject: the short name from the student's list if the deadline clearly belongs to one, else "".
 - Never invent deadlines or dates that are not in the message.`
 }
 
-interface RawItem { title?: string; dueDate?: string; yearPrinted?: boolean; subject?: string; sourceLine?: string; urls?: string[]; category?: string }
+interface RawItem { title?: string; dueDate?: string; dueTime?: string; yearPrinted?: boolean; subject?: string; sourceLine?: string; urls?: string[]; category?: string }
 const CATS = ['exam', 'submission', 'form', 'event', 'other'] as const
 
 /** "The exam was held on 5 Nov", sent in December: a date without a year is the
@@ -112,8 +115,10 @@ function nearestYear(dueDate: DateStr, sent: DateStr): DateStr {
 }
 
 /** Validate Gemini's items into the same shape the Standard reader returns.
- *  `sent`: the day the email was sent (emails only). */
-export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[], today: DateStr, sent?: DateStr): ExtractedDeadline[] {
+ *  `sent`: the day the email was sent (emails only). `text`: the message, to
+ *  catch a time that isn't in it at all. */
+export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[], today: DateStr, sent?: DateStr, text?: string): ExtractedDeadline[] {
+  const timesOk = text === undefined || mentionsTime(text)
   const out: ExtractedDeadline[] = []
   const seen = new Set<string>()
   for (const it of items ?? []) {
@@ -130,9 +135,11 @@ export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[]
     const hint = (it.subject ?? '').trim().toLowerCase()
     const subj = hint ? subjects.find((s) => s.shortName.toLowerCase() === hint) : undefined
     const urls = (it.urls ?? []).filter((u) => typeof u === 'string' && /^(https?:\/\/|www\.)/i.test(u.trim())).map((u) => u.trim())
+    const time = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((it.dueTime ?? '').trim())
     out.push({
       title,
       dueDate,
+      ...(time && timesOk ? { time: `${time[1].padStart(2, '0')}:${time[2]}` } : {}),
       subjectHint: subj?.shortName,
       // same meaning as the Standard reader: year not written AND it landed in a later year ("next year?")
       tentative: it.yearPrinted === false && dueDate.slice(0, 4) > today.slice(0, 4),
@@ -171,7 +178,7 @@ export async function readDeadlines(
           required: ['deadlines', 'holidays'],
         },
       })
-      return { items: toExtracted(ans.deadlines, subjects, today), holidays: toHolidays(ans.holidays, today), reader: 'smart' }
+      return { items: toExtracted(ans.deadlines, subjects, today, undefined, text), holidays: toHolidays(ans.holidays, today), reader: 'smart' }
     } catch (err) {
       return {
         items: extractDeadlines(text, today, subjects),
@@ -193,7 +200,7 @@ export async function readDeadlinesFromMessages(
   reader: DeadlineReader,
 ): Promise<{ byId: Map<string, ExtractedDeadline[]>; reader: DeadlineReader; fallbackReason?: string }> {
   const standard = () => new Map(messages.map((m) => [m.id, extractDeadlines(m.text, m.date ?? today, subjects)]))
-  const sentOn = new Map(messages.map((m) => [m.id, m.date]))
+  const original = new Map(messages.map((m) => [m.id, m]))
   if (reader !== 'smart' || messages.length === 0) return { byId: standard(), reader: 'standard' }
   try {
     // keep the batch a sensible size: each email trimmed, whole batch capped
@@ -236,7 +243,7 @@ Return the deadlines per email id; emails with none can be left out.`,
       messages.map((m) => [m.id, sent.has(m.id) ? [] : extractDeadlines(m.text, m.date ?? today, subjects)]),
     )
     for (const e of ans.emails ?? []) {
-      if (e.id && sent.has(e.id)) byId.set(e.id, toExtracted(e.deadlines, subjects, today, sentOn.get(e.id)))
+      if (e.id && sent.has(e.id)) byId.set(e.id, toExtracted(e.deadlines, subjects, today, original.get(e.id)?.date, original.get(e.id)?.text))
     }
     return { byId, reader: 'smart' }
   } catch (err) {

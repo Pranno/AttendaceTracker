@@ -15,9 +15,9 @@
 import type { AppData, Deadline, Suggestion } from '../data/model'
 import { backgroundNotifiedIds, backgroundPendingCount, noteAppCheck, takeBackgroundAdded, type BackgroundStatus } from './gmailNative'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
-import { notifyNow } from './reminders'
+import { dueText, isOver } from './due'
+import { cancelDeadlineNotification, notifyNow } from './reminders'
 import { deadlineReaderOf } from './smartDeadlines'
-import { formatShort, todayStr } from './dates'
 import { AUTO_ADD_DEFAULT, categorize, collegeDomain as collegeDomainFor, emailCategory, fromCollege } from './deadlineCategory'
 
 const LAST_CHECK = 'at.gmail.lastAutoCheck.v1'
@@ -81,7 +81,7 @@ export interface EmailCheckResult {
 
 /** "Lab report (due 25 Nov), Hackathon registration (due 28 Nov) +1 more" */
 export function describeFinds(list: Suggestion[]): string {
-  const parts = list.slice(0, 2).map((s) => `${s.title}${s.date ? ` (due ${formatShort(s.date)})` : ''}`)
+  const parts = list.slice(0, 2).map((s) => `${s.title}${s.date ? ` (due ${dueText({ dueDate: s.date, time: s.time })})` : ''}`)
   return parts.join(', ') + (list.length > 2 ? ` +${list.length - 2} more` : '')
 }
 
@@ -90,7 +90,7 @@ export function whyNotAutoAdded(s: Suggestion, settings: AppData['settings'], co
   if (settings.emailAutoAdd === false) return 'auto-add is off'
   if (s.undone) return 'you undid it'
   if (!s.date) return 'no date found'
-  if (s.date < todayStr()) return 'the date is already over'
+  if (isOver({ dueDate: s.date, time: s.time })) return 'the date is already over'
   const cats = settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
   if (!cats.includes(s.category ?? 'other')) return s.category && s.category !== 'other' ? `${s.category} isn’t ticked in Settings` : 'not an exam, submission, form or college event'
   if (settings.emailCollegeOnly !== false && s.from && !fromCollege(s.from, collegeDomain)) return `sent from outside your college (${/@([^>\s]+)/.exec(s.from)?.[1] ?? s.from})`
@@ -161,7 +161,7 @@ function saveStatus(st: AutoStatus) {
 /** Should this email suggestion go straight into the deadlines? */
 export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], collegeDomain: string | null): boolean {
   if (settings.emailAutoAdd === false || !s.date || s.undone) return false
-  if (s.date < todayStr()) return false // "the exam was held on…" is not a deadline
+  if (isOver({ dueDate: s.date, time: s.time })) return false // "the exam was held on…" is not a deadline
   const cats = settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
   if (!cats.includes(s.category ?? 'other')) return false
   // sender unknown (found by an older version) → can't tell, don't block
@@ -186,6 +186,7 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
       kind: 'deadline',
       title: it.title,
       date: it.dueDate,
+      time: it.dueTime || undefined,
       sourceSnippet: `${it.title} — ${it.snippet}`.slice(0, 200),
       cameFrom: 'gmail',
       messageId: it.messageId,
@@ -197,9 +198,11 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
     if (!keys.has(key)) {
       keys.add(key)
       const id = `dl_${sug.id}`
-      api.addDeadline({ title: it.title, dueDate: it.dueDate, sourceText: sug.sourceSnippet }, id)
+      api.addDeadline({ title: it.title, dueDate: it.dueDate, time: sug.time, sourceText: sug.sourceSnippet }, id)
       sug.autoDeadlineId = id
       deadlines.push({ id, title: it.title, dueDate: it.dueDate, done: false, tentative: false, reminderDates: [] } as unknown as Deadline)
+    } else {
+      void cancelDeadlineNotification(`dl_${sug.id}`) // already have it: drop the reminders the background check set
     }
     sugs.push(sug)
   }
@@ -235,7 +238,6 @@ export async function checkEmailForDeadlines(src: DataSource, api: EmailApi, opt
 
 async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }): Promise<EmailCheckResult> {
   data = await importBackgroundAdds(data, api)
-  const today = todayStr()
   const readIds = new Set(data.readEmailIds ?? [])
   // emails the background check added a deadline from: read them in full once
   const half = new Map(data.suggestions.filter((s) => isBackgroundAdd(s) && !readIds.has(s.messageId!)).map((s) => [s.messageId!, s]))
@@ -248,7 +250,7 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
 
   // Dates that are already over are nothing to act on.
   const current = parsed
-    .map((p) => ({ ...p, items: p.items.filter((i) => i.dueDate >= today) }))
+    .map((p) => ({ ...p, items: p.items.filter((i) => !isOver(i)) }))
     .filter((p) => p.items.length > 0)
   let fresh = toSuggestions(current, data.suggestions.filter((s) => !half.has(s.messageId ?? '')), data.subjects)
 
@@ -282,7 +284,7 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
     if (takenKeys.has(key)) return { ...s, status: 'added' as const } // never add the same deadline twice
     takenKeys.add(key)
     const id = `dl_${s.id}`
-    api.addDeadline({ title: s.title, dueDate: s.date!, subjectId: s.subjectId, sourceText: s.sourceSnippet }, id)
+    api.addDeadline({ title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, sourceText: s.sourceSnippet }, id)
     const added = { ...s, status: 'added' as const, autoDeadlineId: id }
     autoAdded.push(added)
     return added

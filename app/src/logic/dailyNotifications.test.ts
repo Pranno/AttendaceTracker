@@ -32,8 +32,8 @@ describe('daily notifications are one-shot per day', () => {
     d.holidays.push({ id: 'h', startDate: '2026-11-20', endDate: '2026-11-20', label: 'Fest', isExamDay: false })
     const days = plannedEveningNudges(d, NOW).map((n) => n.at.getDate())
     // 19 marked, 20 holiday, 21/22 weekend → next is Mon 23
-    expect(days).toEqual([23, 24, 25])
-    expect(new Set(plannedEveningNudges(d, NOW).map((n) => n.id)).size).toBe(3)
+    expect(days.slice(0, 3)).toEqual([23, 24, 25])
+    expect(new Set(plannedEveningNudges(d, NOW).map((n) => n.id)).size).toBe(days.length)
   })
 
   it('evening nudge off → nothing scheduled', () => {
@@ -50,7 +50,22 @@ describe('daily notifications are one-shot per day', () => {
     const plans = plannedTomorrowPlans(d, NOW)
     // Thu 19 (→ Fri), Tue 24 (→ Wed), Wed 25 (→ Thu). Not Fri/Sat (weekend next),
     // not Sun (→ holiday Mon), not Mon (→ Tue already no-class).
-    expect(plans.map((p) => p.at.getDate())).toEqual([19, 24, 25])
+    expect(plans.slice(0, 3).map((p) => p.at.getDate())).toEqual([19, 24, 25])
     for (const p of plans) expect(p.at.getHours()).toBe(18)
+  })
+
+  it('keep coming for a month without opening the app; no stale "can skip" after a week', () => {
+    const plans = plannedTomorrowPlans(makeData(), NOW)
+    expect((plans[plans.length - 1].at.getTime() - NOW.getTime()) / 86_400_000).toBeGreaterThan(27)
+    expect(plans[0].body).toMatch(/Can skip|Have to attend/)
+    expect(plans[plans.length - 1].body).toBe('CP 10:00 · open the app to see what you can skip')
+  })
+
+  it("tomorrow's classes has its own switch and time", () => {
+    const d = makeData()
+    d.settings.classPreviewTime = '21:30'
+    expect(plannedTomorrowPlans(d, NOW)[0].at.getHours()).toBe(21)
+    d.settings.classPreviewOn = false
+    expect(plannedTomorrowPlans(d, NOW)).toEqual([])
   })
 })

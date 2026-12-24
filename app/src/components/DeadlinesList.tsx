@@ -2,42 +2,40 @@
 // Overdue · Today · This week · Later, with a collapsed Done group.
 // Opened from the home screen's "Deadlines" tile and "See all".
 
-import { useState } from 'react'
-import { Check, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Check, Pencil, Trash2 } from 'lucide-react'
 import { useApp } from '../data/store'
 import type { Deadline } from '../data/model'
-import { diffDays, formatShort, todayStr } from '../logic/dates'
+import { byDue, dueText, groupOf, leftText } from '../logic/due'
 import { subjectPalette } from '../theme/tokens'
+import DeadlineForm from './DeadlineForm'
 import { Sheet } from './ui/parts'
 
-function whenText(days: number): string {
-  if (days < -1) return `${-days} days overdue`
-  if (days === -1) return 'yesterday'
-  if (days === 0) return 'today'
-  if (days === 1) return 'tomorrow'
-  return `in ${days} days`
-}
-
-export default function DeadlinesList({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function DeadlinesList({ open, onClose, startWith }: {
+  open: boolean
+  onClose: () => void
+  /** open this deadline for editing straight away */
+  startWith?: string | null
+}) {
   const { data, toggleDeadlineDone, deleteDeadline } = useApp()
   const [showDone, setShowDone] = useState(false)
-  const today = todayStr()
+  const [editId, setEditId] = useState<string | null>(null)
+  useEffect(() => setEditId(open ? startWith ?? null : null), [open, startWith])
+  const now = new Date()
 
-  const byDue = (a: Deadline, b: Deadline) => a.dueDate.localeCompare(b.dueDate) || (a.time ?? '').localeCompare(b.time ?? '')
   const pending = data.deadlines.filter((d) => !d.done).sort(byDue)
   const done = data.deadlines.filter((d) => d.done).sort((a, b) => byDue(b, a))
   const groups: { label: string; items: Deadline[]; tone?: string }[] = [
-    { label: 'Overdue', items: pending.filter((d) => d.dueDate < today), tone: 'var(--danger)' },
-    { label: 'Today', items: pending.filter((d) => d.dueDate === today), tone: 'var(--limit)' },
-    { label: 'This week', items: pending.filter((d) => d.dueDate > today && diffDays(today, d.dueDate) <= 7) },
-    { label: 'Later', items: pending.filter((d) => diffDays(today, d.dueDate) > 7) },
+    { label: 'Overdue', items: pending.filter((d) => groupOf(d, now) === 'over'), tone: 'var(--danger)' },
+    { label: 'Today', items: pending.filter((d) => groupOf(d, now) === 'today'), tone: 'var(--limit)' },
+    { label: 'This week', items: pending.filter((d) => groupOf(d, now) === 'week') },
+    { label: 'Later', items: pending.filter((d) => groupOf(d, now) === 'later') },
   ].filter((g) => g.items.length > 0)
 
   const subjectIndex = (id?: string) => Math.max(0, data.subjects.findIndex((s) => s.id === id))
 
   function Row({ d }: { d: Deadline }) {
     const subj = data.subjects.find((s) => s.id === d.subjectId)
-    const days = diffDays(today, d.dueDate)
     const pal = subjectPalette(subjectIndex(d.subjectId))
     return (
       <div className={`dl-row${d.done ? ' done' : ''}`}>
@@ -48,16 +46,18 @@ export default function DeadlinesList({ open, onClose }: { open: boolean; onClos
         >
           {d.done && <Check size={16} />}
         </button>
-        <div className="dl-main">
+        <div className="dl-main" onClick={() => setEditId(d.id)}>
           <span className="dl-title">{d.title}</span>
           <span className="msg">
             {subj && <span className="dl-subj" style={{ background: pal.softBg, color: pal.strong }}>{subj.shortName}</span>}
-            {formatShort(d.dueDate, d.dueDate.slice(0, 4) !== today.slice(0, 4))}
-            {d.time ? ` · ${d.time}` : ''}
-            {!d.done && ` · ${whenText(days)}`}
+            {dueText(d, now)}
+            {!d.done && ` · ${leftText(d, now)}`}
             {d.tentative ? ' · date unsure' : ''}
           </span>
         </div>
+        <button className="icon-btn small" onClick={() => setEditId(d.id)} aria-label={`Edit ${d.title}`}>
+          <Pencil size={16} />
+        </button>
         <button
           className="icon-btn small"
           onClick={() => { if (window.confirm(`Delete “${d.title}”?`)) deleteDeadline(d.id) }}
@@ -66,6 +66,16 @@ export default function DeadlinesList({ open, onClose }: { open: boolean; onClos
           <Trash2 size={16} />
         </button>
       </div>
+    )
+  }
+
+  if (open && editId && data.deadlines.some((d) => d.id === editId)) {
+    // back to the list — or to where a single deadline was opened from
+    const back = () => (editId === startWith ? onClose() : setEditId(null))
+    return (
+      <Sheet open onClose={onClose} title="Edit deadline">
+        <DeadlineForm key={editId} id={editId} onClose={back} />
+      </Sheet>
     )
   }
 

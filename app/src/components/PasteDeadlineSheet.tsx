@@ -9,7 +9,8 @@ import type { ExtractedDeadline } from '../logic/deadlines'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import type { ExtractedHoliday } from '../logic/holidays'
 import FoundHolidays from './FoundHolidays'
-import { todayStr, formatShort } from '../logic/dates'
+import FoundDeadline from './FoundDeadline'
+import { todayStr } from '../logic/dates'
 
 export default function PasteDeadlineSheet({
   open,
@@ -46,7 +47,7 @@ export default function PasteDeadlineSheet({
     if (!results) return
     let count = 0
     results.forEach((d, i) => {
-      if (!checked[i]) return
+      if (!checked[i] || !d.dueDate) return
       // Match hint to subject
       const sub = d.subjectHint
         ? data.subjects.find(
@@ -59,6 +60,7 @@ export default function PasteDeadlineSheet({
       addDeadline({
         title: d.title,
         dueDate: d.dueDate,
+        time: d.time,
         subjectId: sub?.id,
         tentative: d.tentative,
         sourceText: text.slice(0, 500),
@@ -142,45 +144,13 @@ export default function PasteDeadlineSheet({
             <FoundHolidays items={holidays} />
 
             {results.map((d, i) => (
-              <div key={i} className="card extract-item">
-                <button
-                  className={`extract-check${checked[i] ? ' on' : ''}`}
-                  aria-label={checked[i] ? 'Skip this one' : 'Include this one'}
-                  onClick={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
-                >
-                  {checked[i] ? '✓' : ''}
-                </button>
-                <div className="extract-main">
-                  <input
-                    className="extract-title-input"
-                    value={d.title}
-                    onChange={(e) =>
-                      setResults((rs) =>
-                        rs!.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)),
-                      )
-                    }
-                  />
-                  <div className="extract-meta">
-                    Due {formatShort(d.dueDate)}
-                    {d.subjectHint ? ` · ${d.subjectHint}` : ''}
-                    {d.tentative ? ' · next year?' : ''}
-                  </div>
-                </div>
-                <input
-                  type="date"
-                  className="extract-date"
-                  value={d.dueDate}
-                  onChange={(e) =>
-                    setResults((rs) =>
-                      rs!.map((x, j) =>
-                        j === i
-                          ? { ...x, dueDate: e.target.value as ExtractedDeadline['dueDate'], tentative: false }
-                          : x,
-                      ),
-                    )
-                  }
-                />
-              </div>
+              <FoundDeadline
+                key={i}
+                item={d}
+                checked={checked[i]}
+                onToggle={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
+                onChange={(x) => setResults((rs) => rs!.map((y, j) => (j === i ? x : y)))}
+              />
             ))}
 
             {results.length > 0 && (

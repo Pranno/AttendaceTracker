@@ -6,6 +6,7 @@
 import type { DateStr } from '../data/model'
 import { namedDates, stripNamedDates } from './dateText'
 import { HOLIDAY_RE } from './holidays'
+import { readTime, stripTimes } from './timeText'
 import type { DeadlineCategory } from './deadlineCategory'
 
 /** Words that make a line a real task even if it also mentions a holiday. */
@@ -15,6 +16,8 @@ export interface ExtractedDeadline {
   title: string
   /** yyyy-mm-dd */
   dueDate: DateStr
+  /** "17:00" when the message states a time (else see logic/due.ts) */
+  time?: string
   /** matched subject short-form or name, if any */
   subjectHint?: string
   /** true when only a month/day was given and we rolled to next year */
@@ -103,9 +106,12 @@ const KEYWORD = new RegExp(
 /** Filler words that say "this is due" but are not part of the task's name. */
 const FILLER = /\b(last date(?: of| for| to)?|final date|deadline(?: for| of| is)?|due(?: on| by| date)?|to be (?:submitted|completed|checked)|closes|ends)\b/gi
 
+/** A line that only adds the time to the one above. */
+const TIME_LINE = /^\W*(?:time|timings?|at|by|before|till|until|latest)\b/i
+
 /** Core sentence that becomes the deadline title: strip dates, filler words & keywords (M7). */
 function cleanTitle(line: string, dueIdx: number): string {
-  let t = line
+  let t = stripTimes(line)
   // remove the matched date span conservatively
   t = t.replace(/\b\d{1,2}\s*[/.]\s*\d{1,2}(?:[/.]\d{2,4})?\b/g, '')
   t = t.replace(/\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}\b/g, '')
@@ -173,6 +179,10 @@ export function extractDeadlines(
     }
     if (!title || title.length < 2) continue
 
+    // "Time: 5 pm" is often on a line of its own below the date
+    const next = lines[i + 1] ?? ''
+    const time = readTime(line) ?? (TIME_LINE.test(next) && !parseDayMonth(next) ? readTime(next) : undefined)
+
     const key = title.toLowerCase() + '|' + dueDate
     if (seen.has(key)) continue
     seen.add(key)
@@ -180,6 +190,7 @@ export function extractDeadlines(
     out.push({
       title,
       dueDate,
+      ...(time ? { time } : {}),
       subjectHint: matchSubject(line, userSubjects),
       tentative: rolled,
       sourceLine: line,

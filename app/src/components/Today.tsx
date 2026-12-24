@@ -16,6 +16,7 @@ import { newId } from '../data/model'
 import { buildReport, freshData, isAfterSemester, slotsForDate, isHoliday, markFor, conversionFor } from '../logic/attendance'
 import { addDays, diffDays, formatShort, todayStr, weekdayName, weekdayOf } from '../logic/dates'
 import { PercentRing, SectionTitle, StatusPill } from './ui/parts'
+import { byDue, dueText, isOver, leftText } from '../logic/due'
 import { subjectPalette, subjectTileStyle } from '../theme/tokens'
 import { useTheme } from '../theme/ThemeProvider'
 import type { Tab } from './NavBar'
@@ -41,6 +42,7 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
   const [popSlot, setPopSlot] = useState<string | null>(null)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [deadlinesOpen, setDeadlinesOpen] = useState(false)
+  const [editDeadline, setEditDeadline] = useState<string | null>(null)
   // Stretch #5: the class card whose "Converted into…" picker is open.
   const [convertSlot, setConvertSlot] = useState<string | null>(null)
 
@@ -107,8 +109,8 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
   const upcoming = useMemo(
     () =>
       data.deadlines
-        .filter((dl) => !dl.done && dl.dueDate >= today && diffDays(today, dl.dueDate) <= 21)
-        .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+        .filter((dl) => !dl.done && !isOver(dl) && diffDays(today, dl.dueDate) <= 21)
+        .sort(byDue)
         .slice(0, 6),
     [data.deadlines, today],
   )
@@ -494,19 +496,21 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
             {upcoming.map((dl) => {
               const idx = dl.subjectId ? subjectIndex(dl.subjectId) : 0
               const pal = subjectPalette(idx)
-              const daysLeft = diffDays(today, dl.dueDate)
               const dark = active === 'midnight'
               return (
                 <div
                   className="deadline-card card-like"
                   key={dl.id}
+                  role="button"
+                  aria-label={`Edit ${dl.title}`}
+                  onClick={() => { setEditDeadline(dl.id); setDeadlinesOpen(true) }}
                   style={dark ? { background: `color-mix(in srgb, ${pal.strong} 25%, #2A1E3A)` } : { background: pal.softBg }}
                 >
                   <span className="deal-tag" style={{ background: pal.strong }}>
-                    {daysLeft === 0 ? 'today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left`}
+                    {leftText(dl)}
                   </span>
                   <b>{dl.title}</b>
-                  <div className="class-meta">{formatShort(dl.dueDate)}</div>
+                  <div className="class-meta">{dueText(dl)}</div>
                 </div>
               )
             })}
@@ -532,7 +536,7 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
       <EmailInbox compact />
 
       {/* Every deadline, closest first */}
-      <DeadlinesList open={deadlinesOpen} onClose={() => setDeadlinesOpen(false)} />
+      <DeadlinesList open={deadlinesOpen} startWith={editDeadline} onClose={() => { setDeadlinesOpen(false); setEditDeadline(null) }} />
 
       {/* Paste Deadline Sheet (D1) */}
       <PasteDeadlineSheet open={pasteOpen} onClose={() => setPasteOpen(false)} />

@@ -19,9 +19,11 @@ import { AUTO_ADD_DEFAULT, CATEGORY_LABEL, type DeadlineCategory } from '../logi
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import type { ExtractedHoliday } from '../logic/holidays'
 import FoundHolidays from './FoundHolidays'
+import FoundDeadline from './FoundDeadline'
 import { todayStr, formatShort } from '../logic/dates'
 import { countFromOf } from '../logic/attendance'
-import { isNative, ensureNotifyPermission, resyncAllNotifications } from '../logic/reminders'
+import { clock } from '../logic/due'
+import { isNative, ensureNotifyPermission, syncDailyNotifications, syncDeadlineReminders } from '../logic/reminders'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import EmailInbox from './EmailInbox'
 import SmartImportSettings from './SmartImportSettings'
@@ -64,7 +66,7 @@ function DeadlinePaste() {
     if (!results) return
     let n = 0
     results.forEach((d, i) => {
-      if (!checked[i]) return
+      if (!checked[i] || !d.dueDate) return
       // match subject hint to an existing subject id when possible
       const sub = d.subjectHint
         ? data.subjects.find(
@@ -75,6 +77,7 @@ function DeadlinePaste() {
       addDeadline({
         title: d.title,
         dueDate: d.dueDate,
+        time: d.time,
         subjectId: sub?.id,
         tentative: d.tentative,
         sourceText: text.slice(0, 500),
@@ -113,36 +116,14 @@ function DeadlinePaste() {
           )}
           <FoundHolidays items={holidays} />
           {results.map((d, i) => (
-            <div key={i} className="card extract-item">
-              <button
-                className={`extract-check${checked[i] ? ' on' : ''}`}
-                aria-label={checked[i] ? 'Skip this one' : 'Include this one'}
-                onClick={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
-              >
-                {checked[i] ? '✓' : ''}
-              </button>
-              <div className="extract-main">
-                <input
-                  className="extract-title-input"
-                  value={d.title}
-                  onChange={(e) => setResults((rs) => rs!.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))}
-                />
-                <div className="extract-meta">
-                  Due {formatShort(d.dueDate)}
-                  {d.subjectHint ? ` · ${d.subjectHint}` : ''}
-                  {d.tentative ? ' · next year?' : ''}
-                </div>
-              </div>
-              <input
-                type="date"
-                className="extract-date"
-                value={d.dueDate}
-                onChange={(e) =>
-                  setResults((rs) => rs!.map((x, j) => (j === i ? { ...x, dueDate: e.target.value as ExtractedDeadline['dueDate'], tentative: false } : x)))
-                }
+            <FoundDeadline
+                key={i}
+                item={d}
+                checked={checked[i]}
+                onToggle={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
+                onChange={(x) => setResults((rs) => rs!.map((y, j) => (j === i ? x : y)))}
               />
-            </div>
-          ))}
+            ))}
           {results.length > 0 && (
             <button className="primary big-btn grow" style={{ marginTop: 6 }} onClick={save}>
               Save {checked.filter(Boolean).length} selected
@@ -166,6 +147,7 @@ function thresholdEmoji(n: number): string {
  *  so once denied we point the user at the system settings instead; while
  *  still undetermined the button asks the OS for permission. */
 function NotifyPermissionRow() {
+  const { data } = useApp()
   const [state, setState] = useState<'unknown' | 'granted' | 'denied' | 'prompt'>('unknown')
   const [busy, setBusy] = useState(false)
 
@@ -190,7 +172,11 @@ function NotifyPermissionRow() {
     const ok = await ensureNotifyPermission()
     setBusy(false)
     if (!ok) await refresh() // e.g. the dialog was dismissed → now permanently denied
-    else setState('granted')
+    else {
+      setState('granted')
+      void syncDeadlineReminders(data) // set everything that couldn't be set before
+      void syncDailyNotifications(data)
+    }
   }
 
   if (state === 'granted') {
@@ -587,32 +573,44 @@ export default function Settings() {
       </Group>
 
       <Group id="notifications" icon="🔔" title="Notifications"
-        summary={`Deadlines ${s.reminderLeadDays} day${s.reminderLeadDays === 1 ? '' : 's'} before, at ${s.notificationTime} · evening reminder ${s.eveningReminderOn ? `at ${s.eveningReminderTime}` : 'off'}`}>
+        summary={`Deadlines from 10 days to 10 minutes before · tomorrow’s classes ${s.classPreviewOn === false ? 'off' : `at ${clock(s.classPreviewTime ?? s.notificationTime)}`} · evening reminder ${s.eveningReminderOn ? `at ${clock(s.eveningReminderTime)}` : 'off'}`}>
 
         {/* Escape hatch: if the user dismissed the Android 13+ permission prompt
             (or denied it), requestPermissions() never re-prompts — this button
             gives them a way to trigger the system dialog again. */}
         <NotifyPermissionRow />
 
-        <SliderField
-          label="Remind me before a deadline by"
-          value={s.reminderLeadDays}
-          min={1}
-          max={14}
-          suffix=" days"
-          onChange={(n) => updateSettings({ reminderLeadDays: n })}
-          hint="Notifications arrive this many days early (Step 5 fires them)."
-        />
-
         <div className="card">
-          <label className="small-label">Notification arrival time</label>
+          <b>Deadline reminders</b>
+          <div className="msg">
+            10, 7, 3 and 1 days, 12, 6 and 2 hours, and 10 minutes before — until you tick the deadline off. A deadline without a time counts as 11:59 PM the day before.
+          </div>
+          <label className="small-label" style={{ marginTop: 10, display: 'block' }}>Day reminders, if no time is given</label>
           <input
             type="time"
             value={s.notificationTime}
             onChange={(e) => updateSettings({ notificationTime: e.target.value || '18:00' })}
           />
-          <div className="msg">Time of day deadline reminder notifications arrive (F3).</div>
+          <div className="msg">Deadlines with an exact time get theirs exactly 10, 7, 3 and 1 days before it.</div>
         </div>
+
+        <div className="card row spread">
+          <div>
+            <b>Tomorrow’s classes</b>
+            <div className="msg">The day before: which classes to attend and which you can skip.</div>
+          </div>
+          <Toggle checked={s.classPreviewOn !== false} onChange={(v) => updateSettings({ classPreviewOn: v })} label="Tomorrow’s classes" />
+        </div>
+        {s.classPreviewOn !== false && (
+          <div className="field-row">
+            <label className="small-label">At time</label>
+            <input
+              type="time"
+              value={s.classPreviewTime ?? s.notificationTime}
+              onChange={(e) => updateSettings({ classPreviewTime: e.target.value || undefined })}
+            />
+          </div>
+        )}
 
         {/* F4: evening "mark your attendance" nudge (B11) */}
         <div className="card row spread">
@@ -774,7 +772,6 @@ export default function Settings() {
                   const summary = `${restored.subjects.length} subjects, ${restored.slots.length} classes, ${restored.marks.length} marks`
                   if (!window.confirm(`Replace ALL current data with this backup (${summary})? This cannot be undone.`)) return
                   setData(() => restored)
-                  void resyncAllNotifications(restored)
                   setRestoreMsg(`Backup restored: ${summary}.`)
                 } catch (err) {
                   setRestoreMsg(err instanceof Error ? err.message : 'Could not read that backup.')

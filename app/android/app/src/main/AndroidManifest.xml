@@ -56,5 +56,9 @@
     <!-- Hourly email check: keep the phone awake for the few seconds it takes, and
          let the app ask to be left out of battery saving (which delays the check). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Deadline reminders on the minute ("10 minutes left" is no use half an hour late).
+         Android 13+: USE_EXACT_ALARM; Android 12: SCHEDULE_EXACT_ALARM (on by default there). -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 </manifest>

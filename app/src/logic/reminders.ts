@@ -1,36 +1,16 @@
-// Reminder scheduling (F3, B11, D6/D7). Web builds use the browser Notification
-// API plus a catch-up check on app open. Native (Capacitor/Android) builds fire
-// real Local Notifications — scheduled at the user's chosen time (F3) with an
-// id derived from the deadline so editing/deleting replaces/cancels them (D7).
-// Every active deadline gets three arms: lead days before (default 7), 3 days
-// before, and the day before — the last two always say "tomorrow"/"in 3 days".
-// Two more daily native notifications: the evening "mark attendance" nudge at
-// the user's chosen time, and a next-day class preview ("Attend / Can skip",
-// with a threshold warning only for borderline subjects).
+// Notifications.
+//  • Deadlines: 10, 7, 3 and 1 days, 12, 6 and 2 hours and 10 minutes before
+//    (rules in due.ts), until ticked off. The phone's scheduler is kept equal
+//    to the app's deadlines by syncDeadlineReminders().
+//  • Evening "mark your attendance" nudge and "tomorrow's classes" preview.
+// Web builds can't schedule; they catch up when the app is opened.
 
 import { Capacitor } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { AppData, DateStr, Deadline } from '../data/model'
 import { buildReport, freshData, isHoliday, slotsForDate, type AttendanceSummary } from './attendance'
-import { addDays, formatShort, todayStr } from './dates'
-
-/** The reminder date for a deadline given the lead time (F3: default 7 days). */
-export function reminderDateFor(dl: Deadline, leadDays: number): DateStr | null {
-  if (dl.done || !dl.dueDate) return null
-  const rd = addDays(dl.dueDate, -leadDays)
-  return rd
-}
-
-/** Deadlines whose reminder should have fired between `from` and `to`
- *  (inclusive), i.e. due within lead days and not yet done. */
-export function deadlinesNeedingReminder(data: AppData, onOrBefore: DateStr): Deadline[] {
-  const lead = data.settings.reminderLeadDays
-  return data.deadlines.filter((dl) => {
-    if (dl.done) return false
-    const rd = reminderDateFor(dl, lead)
-    return rd !== null && rd <= onOrBefore && dl.dueDate >= onOrBefore // not already past
-  })
-}
+import { addDays, todayStr } from './dates'
+import { REMINDERS, dueText, isOver, leftText, reminderTimes } from './due'
 
 /** True when today's classes are not all marked and the evening nudge is due
  *  (B11). `nowTime` is HH:MM local. */
@@ -69,42 +49,32 @@ export function fireNotification(title: string, body: string): void {
   }
 }
 
-/** Called on app open: shows any deadline reminders that came due while the
- *  app was closed (web approximation of the scheduled notifications). Each
- *  stage (lead / 3 days / day before) gets its own localStorage key so a
- *  user who opens the app at every stage sees each message exactly once. */
+/** Web only, on app open: one notice per deadline that had a reminder since the
+ *  last visit, saying how long is really left. */
 export function runCatchUpReminders(data: AppData): number {
-  const today = todayStr()
+  if (isNative()) return 0
+  const now = new Date()
   let fired = 0
   for (const dl of data.deadlines) {
-    if (dl.done || !dl.dueDate || dl.dueDate < today) continue // deadline passed
-    // Stages that came due while the app was closed and haven't been shown.
-    // Only the LATEST one is fired (opening the app the day before used to
-    // pop "in 7 days", "in 3 days" and "tomorrow" all at once); the earlier
-    // ones are just marked as seen.
-    const pending = deadlineReminderStages(dl, data.settings.reminderLeadDays).filter((st) => {
-      if (st.date > today) return false
-      try {
-        return !localStorage.getItem(`attendancetracker.notified.${dl.id}.${st.stage}`)
-      } catch {
-        return true
-      }
-    })
-    if (pending.length === 0) continue
-    for (const st of pending) {
-      try {
-        localStorage.setItem(`attendancetracker.notified.${dl.id}.${st.stage}`, '1')
-      } catch {
-        /* storage may be unavailable; still fire */
-      }
+    if (dl.done || !dl.dueDate || isOver(dl, now)) continue
+    const due = reminderTimes(dl, data.settings.notificationTime).filter((r) => r.at <= now)
+    const latest = due[due.length - 1]
+    if (!latest) continue
+    const key = `attendancetracker.reminded.${dl.id}`
+    const sig = `${dl.dueDate} ${dl.time ?? ''}#${latest.stage}`
+    try {
+      if (localStorage.getItem(key) === sig) continue
+      localStorage.setItem(key, sig)
+    } catch {
+      /* storage may be unavailable; still fire */
     }
-    const latest = pending[pending.length - 1]
-    const copy = deadlineCopy(dl, latest.stage, data.settings.reminderLeadDays)
-    fireNotification(copy.title, copy.body)
+    fireNotification(`Deadline ${leftText(dl, now)}`, reminderBody(dl, now))
     fired += 1
   }
   return fired
 }
+
+const reminderBody = (dl: Deadline, now: Date) => `${dl.title} — due ${dueText(dl, now)}`
 
 // ---------------- Native (Capacitor) local notifications — D6/D7 ----------------
 
@@ -114,8 +84,8 @@ export function isNative(): boolean {
 }
 
 /** Stable numeric id for a deadline's notification (same deadline → same id,
- *  so reschedule replaces and cancel removes it — D7). The lead-stage slot is
- *  picked by `stage`: 0 = lead days before, 1 = 3 days before, 2 = day before. */
+ *  so reschedule replaces and cancel removes it — D7). `stage`: see REMINDERS.
+ *  ReminderTimes.java makes the same ids. */
 export function notifIdFor(deadlineId: string, stage = 0): number {
   let h = 0
   const s = `${deadlineId}#${stage}`
@@ -150,76 +120,22 @@ function reminderDateTime(date: DateStr, time: string): Date {
   return d
 }
 
-/** The three reminder stages for one deadline (D6 + user request):
- *  - stage 0: `leadDays` before the due date (F3 setting, default 7) — "a week to go"
- *  - stage 1: 3 days before — always worded "in 3 days"
- *  - stage 2: the day before — always worded "tomorrow"
- *  Past stages are dropped; a stage earlier than the lead is skipped so the
- *  same date never fires twice. */
-export function deadlineReminderStages(dl: Deadline, leadDays: number): { stage: number; date: DateStr }[] {
-  if (dl.done || !dl.dueDate) return []
-  const wanted = [
-    { stage: 0, date: addDays(dl.dueDate, -Math.max(1, leadDays)) },
-    { stage: 1, date: addDays(dl.dueDate, -3) },
-    { stage: 2, date: addDays(dl.dueDate, -1) },
-  ]
-  const seen = new Set<DateStr>()
-  const out: { stage: number; date: DateStr }[] = []
-  for (const w of wanted) {
-    if (seen.has(w.date)) continue // e.g. lead = 3 → stage 0 and 1 share a date
-    // lead < 3 days: the "in 3 days" stage would fire BEFORE the lead reminder
-    if (w.date < wanted[0].date) continue
-    seen.add(w.date)
-    out.push(w)
-  }
-  return out
-}
+interface Planned { id: number; title: string; body: string; at: Date }
 
-function deadlineCopy(dl: Deadline, stage: number, leadDays: number): { title: string; body: string } {
-  const when = dl.time ? ` at ${dl.time}` : ''
-  switch (stage) {
-    case 2:
-      return { title: 'Deadline tomorrow', body: `${dl.title} — due tomorrow${when}` }
-    case 1:
-      return { title: 'Deadline in 3 days', body: `${dl.title} — due ${formatShort(dl.dueDate)}${when}` }
-    default: {
-      const n = Math.max(1, leadDays)
-      return {
-        title: n === 1 ? 'Deadline tomorrow' : `Deadline in ${n} days`,
-        body: `${dl.title} — due ${formatShort(dl.dueDate)}${when}`,
-      }
+/** Android allows 500 waiting alarms per app. The soonest ones go first; the
+ *  rest follow when the app is opened again. */
+const MAX_DEADLINE_ALARMS = 300
+
+/** Every reminder still to come, soonest first. Pure — testable. */
+export function plannedDeadlineReminders(data: AppData, now: Date): Planned[] {
+  const out: Planned[] = []
+  for (const dl of data.deadlines) {
+    if (dl.done || !dl.dueDate) continue
+    for (const r of reminderTimes(dl, data.settings.notificationTime)) {
+      if (r.at > now) out.push({ id: notifIdFor(dl.id, r.stage), title: `⏰ ${r.title}`, body: reminderBody(dl, now), at: r.at })
     }
   }
-}
-
-/** Schedule (or replace) the local notifications for one deadline — all three
- *  stages, each at the user's F3 arrival time. Past dates are skipped. No-op on web. */
-export async function scheduleDeadlineNotification(dl: Deadline, leadDays: number, time: string): Promise<void> {
-  if (!isNative()) return
-  const now = Date.now()
-  const future = deadlineReminderStages(dl, leadDays).filter((s) => reminderDateTime(s.date, time).getTime() > now)
-  if (future.length === 0) return
-  if (!(await ensureNativePermission())) return
-  await LocalNotifications.schedule({
-    notifications: future.map((s) => ({
-      id: notifIdFor(dl.id, s.stage),
-      ...deadlineCopy(dl, s.stage, leadDays),
-      schedule: { at: reminderDateTime(s.date, time) },
-      smallIcon: 'ic_stat_icon_config_sample',
-    })),
-  })
-}
-
-/** Cancel every scheduled notification for a deadline (D7: deleting cancels them). */
-export async function cancelDeadlineNotification(deadlineId: string): Promise<void> {
-  if (!isNative()) return
-  try {
-    await LocalNotifications.cancel({
-      notifications: [0, 1, 2].map((stage) => ({ id: notifIdFor(deadlineId, stage) })),
-    })
-  } catch {
-    /* not scheduled — nothing to cancel */
-  }
+  return out.sort((a, b) => a.at.getTime() - b.at.getTime()).slice(0, MAX_DEADLINE_ALARMS)
 }
 
 /** Ids of every notification waiting in the OS scheduler. */
@@ -240,29 +156,68 @@ async function cancelIds(ids: number[]): Promise<void> {
   }
 }
 
-/** Remove reminders whose deadline no longer exists (older versions left them
- *  behind when a semester was archived or the data deleted). Takes a getter:
- *  a deadline added while we wait for the OS must not lose its reminder. */
-export async function removeOrphanReminders(getData: () => AppData): Promise<void> {
-  if (!isNative()) return
-  const pending = await pendingIds()
-  const known = new Set(allDailyIds())
-  for (const dl of getData().deadlines) if (!dl.done) for (const stage of [0, 1, 2]) known.add(notifIdFor(dl.id, stage))
-  // 999_300… are "right now" notices about to be shown
-  await cancelIds(pending.filter((id) => !known.has(id) && !(id >= 999_300 && id < 999_400)))
+// One job at a time: two overlapping syncs could cancel what the other just set.
+let jobs: Promise<void> = Promise.resolve()
+const enqueue = (job: () => Promise<void>): Promise<void> => (jobs = jobs.then(job).catch(() => {}))
+
+/** What this session has scheduled: id → time and text. null = not known yet
+ *  (app just started), so ask the OS and set everything again. */
+let scheduled: Map<number, { at: number; sig: string }> | null = null
+let waiting: AppData | null = null
+
+/** Make the phone's reminders match `data`: new or changed deadlines are
+ *  (re)scheduled; ones that are done, deleted, archived or replaced by a
+ *  backup are cancelled. Call it whenever deadlines change — it only touches
+ *  what is different. No-op on web. */
+export function syncDeadlineReminders(data: AppData): Promise<void> {
+  if (!isNative()) return Promise.resolve()
+  const queued = waiting !== null
+  waiting = data
+  if (queued) return jobs // the queued run will pick up this newer data
+  return enqueue(async () => {
+    const d = waiting!
+    waiting = null
+    const now = new Date()
+    const plan = plannedDeadlineReminders(d, now)
+    const wanted = new Map(plan.map((p) => [p.id, { at: p.at.getTime(), sig: `${p.at.getTime()}|${p.title}|${p.body}` }]))
+    const before = scheduled
+    scheduled = null // unknown again if anything below fails
+    if (before) {
+      // one that already went off stays readable in the notification shade
+      await cancelIds([...before].filter(([id, x]) => !wanted.has(id) && x.at > now.getTime()).map(([id]) => id))
+    } else {
+      const own = new Set(allDailyIds())
+      // 999_300… are "right now" notices about to be shown
+      await cancelIds((await pendingIds()).filter((id) => !wanted.has(id) && !own.has(id) && !(id >= 999_300 && id < 999_400)))
+    }
+    const todo = plan.filter((p) => before?.get(p.id)?.sig !== wanted.get(p.id)!.sig)
+    if (todo.length > 0) {
+      if (!(await ensureNativePermission())) return
+      await LocalNotifications.schedule({
+        notifications: todo.map((p) => ({
+          id: p.id,
+          title: p.title,
+          body: p.body,
+          largeBody: p.body, // long titles stay readable
+          // while idle: a sleeping phone would hold it back until it is next used
+          schedule: { at: p.at, allowWhileIdle: true },
+          smallIcon: 'ic_stat_icon_config_sample',
+        })),
+      })
+    }
+    scheduled = wanted
+  })
 }
 
-/** Make the OS scheduler match `data` exactly: everything scheduled is
- *  cancelled first — also reminders of deadlines that are not in `data` any
- *  more (semester archived, data deleted, backup restored) — then every active
- *  deadline and the daily notifications are armed again. */
-export async function resyncAllNotifications(data: AppData): Promise<void> {
-  if (!isNative()) return
-  await cancelIds(await pendingIds())
-  for (const dl of data.deadlines) {
-    if (!dl.done) await scheduleDeadlineNotification(dl, data.settings.reminderLeadDays, data.settings.notificationTime)
-  }
-  await syncDailyNotifications(data)
+/** Done, edited or deleted: cancel this deadline's reminders at once and take
+ *  the ones already showing off the screen. */
+export function cancelDeadlineNotification(deadlineId: string): Promise<void> {
+  if (!isNative()) return Promise.resolve()
+  return enqueue(async () => {
+    const ids = REMINDERS.map((r) => notifIdFor(deadlineId, r.stage))
+    for (const id of ids) scheduled?.delete(id)
+    await cancelIds(ids)
+  })
 }
 
 // ---------------- Daily notifications: evening nudge + tomorrow's plan ----------------
@@ -322,14 +277,18 @@ export function unmarkedTodayClasses(data: AppData, today: DateStr): string[] {
 // schedule separate one-shot notifications for the next DAYS_AHEAD days, each
 // computed for its own date, and re-sync whenever data changes (marking the
 // last class of a day removes that day's nudge).
-const DAYS_AHEAD = 7
+// A month, so they keep coming when the app isn't opened for a while (it used
+// to be a week, then silence).
+const DAYS_AHEAD = 30
+/** Beyond this, "can skip" would be based on marks that are too old to trust. */
+const ADVICE_DAYS = 7
 const EVENING_BASE_ID = 999_100
 const TOMORROW_BASE_ID = 999_200
 const allDailyIds = (): number[] => [
   EVENING_NUDGE_ID, // legacy repeating alarms from older versions — cancel them too
   TOMORROW_PLAN_ID,
-  ...Array.from({ length: 14 }, (_, i) => EVENING_BASE_ID + i),
-  ...Array.from({ length: 14 }, (_, i) => TOMORROW_BASE_ID + i),
+  ...Array.from({ length: DAYS_AHEAD }, (_, i) => EVENING_BASE_ID + i),
+  ...Array.from({ length: DAYS_AHEAD }, (_, i) => TOMORROW_BASE_ID + i),
 ]
 
 /** Evening "mark attendance" nudges for the coming days: only for days that
@@ -394,14 +353,27 @@ export function classifyTomorrowSlots(
   return { must, skip, warn }
 }
 
+function currentSummaries(data: AppData): AttendanceSummary[] {
+  const today = todayStr()
+  const rangeStart = data.settings.semesterStart ?? data.slots.reduce((min, s) => (s.validFrom < min ? s.validFrom : min), today)
+  return buildReport(freshData(data), today, rangeStart, today).bySubject
+}
+
 /** Build the "tomorrow's classes" notification copy from live data. Returns
  *  null when there is nothing scheduled (or everything is cancelled/holiday). */
-export function buildTomorrowPlanContent(data: AppData, tomorrow: DateStr): { title: string; body: string } | null {
+export function buildTomorrowPlanContent(
+  data: AppData,
+  tomorrow: DateStr,
+  opts: { summaries?: AttendanceSummary[]; advice?: boolean } = {},
+): { title: string; body: string } | null {
   if (isHoliday(data, tomorrow)) return null
-  const rangeStart = data.settings.semesterStart ?? data.slots.reduce((min, s) => (s.validFrom < min ? s.validFrom : min), tomorrow)
-  const report = buildReport(freshData(data), todayStr(), rangeStart, todayStr())
-  const { must, skip, warn } = classifyTomorrowSlots(data, tomorrow, report.bySubject)
+  const { must, skip, warn } = classifyTomorrowSlots(data, tomorrow, opts.summaries ?? currentSummaries(data))
   if (must.length === 0 && skip.length === 0) return null
+  if (opts.advice === false) {
+    const time = (x: string) => x.slice(-5)
+    const all = [...must, ...skip].sort((a, b) => time(a).localeCompare(time(b)))
+    return { title: "Tomorrow's classes", body: `${all.join(', ')} · open the app to see what you can skip` }
+  }
   const parts: string[] = []
   if (must.length) parts.push(`Have to attend: ${must.join(', ')}`)
   if (skip.length) parts.push(`Can skip: ${skip.join(', ')}`)
@@ -414,12 +386,14 @@ export function buildTomorrowPlanContent(data: AppData, tomorrow: DateStr): { ti
  *  only when D+1 has classes for you and is not a holiday. Pure — testable. */
 export function plannedTomorrowPlans(data: AppData, now: Date): { id: number; at: Date; title: string; body: string }[] {
   const out: { id: number; at: Date; title: string; body: string }[] = []
+  if (data.settings.classPreviewOn === false) return out
   const today = todayStr()
+  const summaries = currentSummaries(data)
   for (let i = 0; i < DAYS_AHEAD; i++) {
     const day = addDays(today, i)
-    const at = reminderDateTime(day, data.settings.notificationTime)
+    const at = reminderDateTime(day, data.settings.classPreviewTime ?? data.settings.notificationTime)
     if (at.getTime() <= now.getTime()) continue
-    const content = buildTomorrowPlanContent(data, addDays(day, 1))
+    const content = buildTomorrowPlanContent(data, addDays(day, 1), { summaries, advice: i < ADVICE_DAYS })
     if (!content) continue
     out.push({ id: TOMORROW_BASE_ID + i, at, ...content })
   }

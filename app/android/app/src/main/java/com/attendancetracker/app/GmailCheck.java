@@ -65,6 +65,8 @@ final class GmailCheck {
     static final String KEY_NOTIFIED = "notifiedIds";
     static final String KEY_ADDED = "addedQueue";
     static final String KEY_REVIEW_PENDING = "reviewPending";
+    /** When "days left" reminders come for deadlines without a time (Settings). */
+    static final String KEY_DAY_TIME = "dayTime";
     static final String KEY_ENABLED = "enabled";
     /** Last check that worked: when, by whom ("app" / "background"), what it found. */
     static final String KEY_OK_AT = "okAt";
@@ -180,6 +182,7 @@ final class GmailCheck {
         Pattern task = patternOf(prefs, KEY_TASK);
         Pattern sender = patternOf(prefs, KEY_SENDER);
         List<String> added = new ArrayList<>();
+        List<String[]> remind = new ArrayList<>();
         int review = 0;
         if (msgs != null) {
             for (int i = 0; i < msgs.length(); i++) {
@@ -219,10 +222,13 @@ final class GmailCheck {
                     item.put("messageId", id);
                     item.put("title", title);
                     item.put("dueDate", due);
+                    item.put("dueTime", found.time);
                     item.put("from", fromRaw);
                     item.put("snippet", m.optString("snippet", ""));
                     queue.put(item);
+                    remind.add(new String[]{id, title, due, found.time});
                     added.add(title + " (" + due.substring(8) + "/" + due.substring(5, 7)
+                        + (found.time.isEmpty() ? "" : ", " + found.time)
                         + (more > 0 ? " +" + more + " more date" + (more == 1 ? "" : "s") : "") + ")");
                 } else {
                     review++;
@@ -238,6 +244,8 @@ final class GmailCheck {
             if (cutOff == null) ed.putLong(KEY_SINCE, now); // else the rest is read next time
             ed.apply();
         }
+        String dayTime = prefs.getString(KEY_DAY_TIME, "18:00");
+        for (String[] x : remind) DeadlineReminders.schedule(ctx, x[0], x[1], x[2], x[3], dayTime);
         if (!added.isEmpty()) {
             String body = String.join(" · ", added.subList(0, Math.min(3, added.size())))
                 + (added.size() > 3 ? " +" + (added.size() - 3) + " more" : "");

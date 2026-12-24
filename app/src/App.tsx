@@ -18,7 +18,7 @@ import { Capacitor } from '@capacitor/core'
 import { StatusBar, Style } from '@capacitor/status-bar'
 import { autoCheckEmail, emailApiOf } from './logic/emailCheck'
 import { syncBackgroundEmailCheck } from './logic/gmailNative'
-import { runCatchUpReminders, ensureNotifyPermission, eveningNudgeDue, fireEveningNudgeAsync, removeOrphanReminders, syncDailyNotifications } from './logic/reminders'
+import { runCatchUpReminders, ensureNotifyPermission, eveningNudgeDue, fireEveningNudgeAsync, syncDailyNotifications, syncDeadlineReminders } from './logic/reminders'
 import { todayStr } from './logic/dates'
 
 /** D6/B11: on app open — wait for the user to finish the first-launch tour
@@ -37,7 +37,7 @@ function ReminderRunner() {
     void (async () => {
       await ensureNotifyPermission()
       if (cancelled) return
-      await removeOrphanReminders(() => latest.current)
+      await syncDeadlineReminders(latest.current) // now that notifications may be allowed
       if (cancelled) return
       runCatchUpReminders(data)
       // Native: arm the two recurring daily notifications (9 PM nudge + next-day
@@ -73,6 +73,20 @@ function ReminderRunner() {
     // Run once when the tour ends; data read is a snapshot at that time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onboarded])
+  // The app can stay in memory for days: on a new day plan the next month of
+  // class notifications again, and pick up notifications allowed meanwhile.
+  useEffect(() => {
+    let day = todayStr()
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !latest.current.settings.onboarded) return
+      void syncDeadlineReminders(latest.current)
+      if (todayStr() === day) return
+      day = todayStr()
+      void syncDailyNotifications(latest.current)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
   return null
 }
 
@@ -154,7 +168,7 @@ function EmailAutoChecker() {
   const s = app.data.settings
   useEffect(() => {
     if (s.onboarded) void syncBackgroundEmailCheck(latest.current.data.settings)
-  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly, s.emailCollegeDomain])
+  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly, s.emailCollegeDomain, s.notificationTime])
   useEffect(() => {
     const run = () => {
       const a = latest.current

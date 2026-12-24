@@ -95,7 +95,7 @@ interface BackgroundPlugin {
   backgroundStatus(): Promise<BackgroundStatus>
   allowBackground(): Promise<BackgroundStatus>
   openAppSettings(): Promise<BackgroundStatus>
-  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; sender: string; exclude: string; holiday: string; task: string }): Promise<void>
+  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; sender: string; exclude: string; holiday: string; task: string; dayTime: string }): Promise<void>
   takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
   pendingCount(): Promise<{ count: number }>
@@ -114,7 +114,7 @@ export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<v
   const enabled = st.connected && settings.emailBackgroundCheck !== false
   const sender = settings.emailCollegeOnly !== false ? collegeSenderPattern(collegeDomain(settings, st.email)) : ''
   const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
-  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, sender, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}` }).catch(() => {})
+  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, sender, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}`, dayTime: settings.notificationTime ?? '18:00' }).catch(() => {})
 }
 
 /** Tell the background check which emails the app just read, so it doesn't report them again. */
@@ -158,7 +158,7 @@ export async function backgroundPendingCount(): Promise<number> {
   }
 }
 
-export interface BackgroundAdded { messageId: string; title: string; dueDate: string; from: string; snippet: string }
+export interface BackgroundAdded { messageId: string; title: string; dueDate: string; dueTime?: string; from: string; snippet: string }
 /** Deadlines the hourly background check added while the app was closed. */
 export async function takeBackgroundAdded(): Promise<BackgroundAdded[]> {
   if (!useNativeGmail()) return []

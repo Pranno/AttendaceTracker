@@ -140,7 +140,8 @@ public class GmailAuthPlugin extends Plugin {
         prefs.edit().putBoolean(GmailCheck.KEY_ENABLED, enabled)
             .putString(GmailCheck.KEY_PATTERN, pattern).putString(GmailCheck.KEY_SENDER, sender == null ? "" : sender)
             .putString(GmailCheck.KEY_EXCLUDE, exclude == null ? "" : exclude)
-            .putString(GmailCheck.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheck.KEY_TASK, task == null ? "" : task).apply();
+            .putString(GmailCheck.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheck.KEY_TASK, task == null ? "" : task)
+            .putString(GmailCheck.KEY_DAY_TIME, call.getString("dayTime", "18:00")).apply();
         if (enabled) EmailCheckAlarm.start(getContext());
         else EmailCheckAlarm.stop(getContext());
         call.resolve();

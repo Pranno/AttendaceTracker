@@ -12,6 +12,7 @@ import { Sheet } from './ui/parts'
 import { useApp } from '../data/store'
 import { slotMatchesBatch, type ClassType, type DateStr } from '../data/model'
 import { todayStr } from '../logic/dates'
+import DeadlineForm from './DeadlineForm'
 import PasteDeadlineSheet from './PasteDeadlineSheet'
 
 // Six bottom tabs: Today · Subjects · Timetable · Calendar · Locker · Settings.
@@ -116,7 +117,7 @@ function QuickAddSheet({
   onClose: () => void
   onOpenPaste: () => void
 }) {
-  const { data, addDeadline, addSlot, updateSettings } = useApp()
+  const { data, addSlot, updateSettings } = useApp()
   const today: DateStr = todayStr()
   const [kind, setKind] = useState<'reminder' | 'lecture' | 'deadline'>('deadline')
 
@@ -129,9 +130,6 @@ function QuickAddSheet({
   const [teacher, setTeacher] = useState('')
   const [batch, setBatch] = useState('')
 
-  // deadline mini-form
-  const [title, setTitle] = useState('')
-  const [due, setDue] = useState(today)
   const [subjectId, setSubjectId] = useState('')
 
   const [lectureMsg, setLectureMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -165,24 +163,11 @@ function QuickAddSheet({
     setLectureMsg({ ok: true, text: `Added ${subj?.shortName ?? 'class'} every ${DAYS[weekday - 1]} ${startTime}–${endTime}. It’s on the Timetable and Calendar now.` })
   }
 
-  function submitDeadline() {
-    if (!title.trim()) return
-    addDeadline({
-      title: title.trim(),
-      dueDate: due,
-      subjectId: subjectId || undefined,
-      notes: '',
-      sourceText: '',
-    })
-    setTitle('')
-    onClose()
-  }
-
   return (
     <Sheet open={open} onClose={onClose} title="Quick add">
       <div className="row" style={{ marginBottom: 12, gap: 8 }}>
         <button className={`chip ${kind === 'deadline' ? 'on' : ''}`} onClick={() => setKind('deadline')}>
-          Deadline
+          Deadline / reminder
         </button>
         <button className={`chip ${kind === 'lecture' ? 'on' : ''}`} onClick={() => setKind('lecture')}>
           Lecture
@@ -192,30 +177,7 @@ function QuickAddSheet({
         </button>
       </div>
 
-      {kind === 'deadline' && (
-        <div>
-          <label className="small-label">What is due?</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What is due" />
-          <div className="field-row">
-            <div className="grow">
-              <label className="small-label">Due date</label>
-              <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
-            </div>
-            <div className="grow">
-              <label className="small-label">Subject (optional)</label>
-              <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
-                <option value="">—</option>
-                {data.subjects.map((s) => (
-                  <option key={s.id} value={s.id}>{s.shortName}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <button className="primary big-btn" style={{ marginTop: 12 }} onClick={submitDeadline}>
-            Add deadline
-          </button>
-        </div>
-      )}
+      {kind === 'deadline' && <DeadlineForm onClose={onClose} />}
 
       {kind === 'lecture' && (
         <div className="card">

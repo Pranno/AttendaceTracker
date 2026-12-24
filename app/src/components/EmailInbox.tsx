@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw, Check, X, Inbox, ClipboardPaste, Plug, Unplug } from 'lucide-react'
 import { useApp } from '../data/store'
-import { formatShort, todayStr } from '../logic/dates'
+import { todayStr } from '../logic/dates'
+import { dueText } from '../logic/due'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import { checkEmailForDeadlines, emailApiOf, whyNotAutoAdded } from '../logic/emailCheck'
@@ -157,6 +158,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
       kind: 'deadline',
       title: d.title,
       date: d.dueDate,
+      time: d.time,
       sourceSnippet: d.sourceLine.slice(0, 200),
       cameFrom: 'gmail',
       status: 'new',
@@ -243,7 +245,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <strong>{s.title}</strong>
                 <div className="msg">
-                  Due {s.date ? formatShort(s.date) : '—'} · from {s.sourceSnippet.slice(0, 60)}
+                  Due {s.date ? dueText({ dueDate: s.date, time: s.time }) : '—'} · from {s.sourceSnippet.slice(0, 60)}
                 </div>
                 {(() => {
                   const why = s.cameFrom === 'gmail' && s.messageId ? whyNotAutoAdded(s, data.settings, collegeDomain(data.settings, email)) : null
@@ -278,7 +280,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
               <li key={s.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <strong>{s.title}</strong>
-                  <div className="msg">Due {s.date ? formatShort(s.date) : '—'}{s.category ? ` · ${CATEGORY_LABEL[s.category].split(' (')[0]}` : ''}</div>
+                  <div className="msg">Due {s.date ? dueText({ dueDate: s.date, time: s.time }) : '—'}{s.category ? ` · ${CATEGORY_LABEL[s.category].split(' (')[0]}` : ''}</div>
                 </div>
                 <button className="btn small ghost" title="Undo — remove this deadline" onClick={() => undoAuto(s)}>
                   Undo

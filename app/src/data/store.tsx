@@ -11,7 +11,7 @@ import { loadData, normalizeData, saveData, clearData, saveArchive, listArchives
 import type { ArchivedSemester } from '../data/storage'
 import { markFor, buildReport, freshData } from '../logic/attendance'
 import { addDays, todayStr } from '../logic/dates'
-import { scheduleDeadlineNotification, cancelDeadlineNotification, resyncAllNotifications, syncDailyNotifications } from '../logic/reminders'
+import { cancelDeadlineNotification, syncDailyNotifications, syncDeadlineReminders } from '../logic/reminders'
 
 interface AppApi {
   data: AppData
@@ -118,21 +118,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const t = setTimeout(() => void syncDailyNotifications(data), 800)
     return () => clearTimeout(t)
-  }, [data.marks, data.slots, data.subjects, data.holidays,
-       data.settings.eveningReminderOn, data.settings.eveningReminderTime,
-       data.settings.notificationTime])
+  }, [data.marks, data.slots, data.subjects, data.holidays, data.conversions, data.settings])
+
+  // Native: the phone's deadline reminders follow the deadlines, whatever changed
+  // them — add, edit, done, delete, email, archive, restored backup.
+  useEffect(() => {
+    void syncDeadlineReminders(data)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.deadlines, data.settings.notificationTime])
 
   const api = useMemo<AppApi>(() => {
     const setData = (updater: (d: AppData) => AppData) => setRaw((d) => updater(d))
 
-    // Build the deadline OUTSIDE the state updater: React runs updaters
-    // lazily, so a value captured inside one was usually still unset right
-    // after setRaw() returned and the reminder was never scheduled.
     const addDeadlineImpl: AppApi['addDeadline'] = (dl, id) => {
       const item: Deadline = { reminderDates: [], tentative: false, ...dl, id: id ?? newId('dl'), done: false }
       // same id twice = the same email read by two checks → keep one
       setRaw((d) => (d.deadlines.some((x) => x.id === item.id) ? d : { ...d, deadlines: [...d.deadlines, item] }))
-      void scheduleDeadlineNotification(item, data.settings.reminderLeadDays, data.settings.notificationTime)
     }
 
     return {
@@ -307,21 +308,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       addDeadline(dl, id) {
-        // D6: on native, arm the OS notification immediately (no-op on web).
         addDeadlineImpl(dl, id)
       },
 
       updateDeadline(id, patch) {
-        // D7: an edit replaces the old scheduled reminder.
+        // A reminder on screen would show the old date.
         void cancelDeadlineNotification(id)
         setRaw((d) => ({
           ...d,
           deadlines: d.deadlines.map((x) => (x.id === id ? { ...x, ...patch } : x)),
         }))
-        const after = { ...data.deadlines.find((x) => x.id === id), ...patch } as Deadline | undefined
-        if (after?.id && !after.done) {
-          void scheduleDeadlineNotification(after, data.settings.reminderLeadDays, data.settings.notificationTime)
-        }
       },
 
       toggleDeadlineDone(id) {
@@ -330,11 +326,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           deadlines: d.deadlines.map((x) => (x.id === id ? { ...x, done: !x.done } : x)),
         }))
         const was = data.deadlines.find((x) => x.id === id)
-        if (was && !was.done) void cancelDeadlineNotification(id) // now done → cancel reminder
-        else if (was) {
-          // un-ticked → open again, so its reminder must come back
-          void scheduleDeadlineNotification({ ...was, done: false }, data.settings.reminderLeadDays, data.settings.notificationTime)
-        }
+        if (was && !was.done) void cancelDeadlineNotification(id) // now done → also off the screen
       },
 
       deleteDeadline(id) {
@@ -415,12 +407,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const sug = data.suggestions.find((x) => x.id === id)
         if (!sug || sug.status !== 'new' || !sug.date) return
         // I4: accepting turns the suggestion into a real deadline — same path as
-        // manual add (including D6 native notification arming).
+        // manual add.
         // Not `this.addDeadline`: components destructure the API
         // (`const { acceptSuggestion } = useApp()`), leaving `this` undefined.
         addDeadlineImpl({
           title: sug.title,
           dueDate: sug.date,
+          time: sug.time,
           subjectId: sug.subjectId,
           sourceText: sug.sourceSnippet,
         })
@@ -526,14 +519,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
               s.validFrom === prevStart ? { ...s, validFrom: start } : s,
             )
           }
-          // D7: when reminder lead time or arrival time change, re-arm every
-          // native scheduled notification with the new timing.
-          if (
-            (patch.reminderLeadDays !== undefined && patch.reminderLeadDays !== d.settings.reminderLeadDays) ||
-            (patch.notificationTime !== undefined && patch.notificationTime !== d.settings.notificationTime)
-          ) {
-            void resyncAllNotifications(next)
-          }
           return next
         })
       },
@@ -541,9 +526,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resetAll() {
         clearData()
         void clearFileBlobs().catch(() => {})
-        const empty = loadData()
-        setRaw(empty)
-        void resyncAllNotifications(empty) // its reminders must not keep firing
+        setRaw(loadData())
       },
 
       // ---- Stretch #4: multi-semester archive ----
@@ -574,7 +557,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           readEmailIds: withReadEmails(data.readEmailIds, data.suggestions.map((x) => x.messageId)),
         }
         setRaw(next)
-        void resyncAllNotifications(next) // the archived deadlines' reminders go too
         return entry
       },
 
@@ -609,9 +591,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         deleteArchive(id)
         // Older snapshots lack fields added since — fill in defaults.
-        const restored = normalizeData(arch.data)
-        setRaw(restored)
-        void resyncAllNotifications(restored)
+        setRaw(normalizeData(arch.data))
         return true
       },
     }

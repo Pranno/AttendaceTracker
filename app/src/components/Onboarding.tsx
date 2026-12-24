@@ -224,7 +224,9 @@ export default function Onboarding({ onDone }: { onDone: (goTo: Tab) => void }) 
             <input type="time" value={s.eveningReminderTime} onChange={(e) => updateSettings({ eveningReminderTime: e.target.value || '20:00' })} />
           </label>
         )}
-        <SliderField label="Deadline reminders, days before" value={s.reminderLeadDays} min={1} max={14} suffix=" days" onChange={(n) => updateSettings({ reminderLeadDays: n })} hint="You also get one 3 days before and the day before." />
+        <div className="onb-row">
+          <div><b>Deadline reminders</b><span>10, 7, 3 and 1 days, 12, 6 and 2 hours, and 10 minutes before, until you tick it off.</span></div>
+        </div>
         <button
           className={notifyState === 'granted' ? 'secondary onb-cta' : 'primary onb-cta'}
           onClick={async () => setNotifyState((await ensureNotifyPermission()) ? 'granted' : 'denied')}

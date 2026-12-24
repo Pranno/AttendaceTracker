@@ -5,9 +5,11 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, CheckCheck, Pencil, Trash2, Plus, ClipboardPaste } from 'lucide-react'
+import DeadlineForm from './DeadlineForm'
 import PasteDeadlineSheet from './PasteDeadlineSheet'
+import { dueText } from '../logic/due'
 import { useApp } from '../data/store'
-import type { CourseLink, DateStr, Deadline, MarkStatus } from '../data/model'
+import type { DateStr, MarkStatus } from '../data/model'
 import { slotsForDate, isHoliday, markFor } from '../logic/attendance'
 import { deadlineCourseProgress } from '../logic/courseLinks'
 import { toDate, todayStr, pad2, formatShort } from '../logic/dates'
@@ -16,7 +18,7 @@ import { subjectPalette } from '../theme/tokens'
 import { useTheme } from '../theme/ThemeProvider'
 
 export default function Calendar() {
-  const { data, setMark, updateDeadline, toggleDeadlineDone, deleteDeadline, addDeadline, setDeadlineCourseLinks } = useApp()
+  const { data, setMark, toggleDeadlineDone, deleteDeadline } = useApp()
   const { active } = useTheme()
   const today = todayStr()
   const [monthAnchor, setMonthAnchor] = useState(() => {
@@ -110,19 +112,7 @@ export default function Calendar() {
     navigator.vibrate?.(15)
   }
 
-  const editing: Deadline | null =
-    dlEditorId === 'new'
-      ? {
-          id: 'new',
-          title: '',
-          dueDate: openDate ?? today,
-          tentative: false,
-          done: false,
-          reminderDates: [],
-        }
-      : dlEditorId
-        ? data.deadlines.find((x) => x.id === dlEditorId) ?? null
-        : null
+  const editing = dlEditorId === 'new' || data.deadlines.some((x) => x.id === dlEditorId)
 
   return (
     <div className="screen pad">
@@ -203,9 +193,9 @@ export default function Calendar() {
             )}
 
             {/* B10 + F14 quick actions */}
-            {data.settings.showQuickActions && daySlots.length > 0 && (
+            {data.settings.showQuickActions && (
               <div className="row" style={{ gap: 8, marginBottom: 10 }}>
-                {!isPast && (
+                {!isPast && daySlots.length > 0 && (
                   <button className="secondary big-btn grow" onClick={markAllPresent}>
                     <CheckCheck size={16} /> Mark all present
                   </button>
@@ -267,7 +257,7 @@ export default function Calendar() {
                 <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={dl.done} onChange={() => toggleDeadlineDone(dl.id)} />
                   <span><b style={dl.done ? { textDecoration: 'line-through', opacity: 0.6 } : undefined}>⏰ {dl.title}</b>
-                    <span className="msg" style={{ marginLeft: 8 }}>{dl.time ?? (dl.tentative ? 'tentative' : 'due')}</span></span>
+                    <span className="msg" style={{ display: 'block' }}>{dueText(dl)}{dl.tentative ? ' · date unsure' : ''}</span></span>
                 </label>
                 <span className="row" style={{ gap: 4 }}>
                   <button className="icon-btn" aria-label="Edit deadline" onClick={() => setDlEditorId(dl.id)}><Pencil size={15} /></button>
@@ -287,139 +277,10 @@ export default function Calendar() {
 
         {/* C5: add / edit a deadline right from the day */}
         {openDate && editing && (
-          <DeadlineForm
-            initial={editing}
-            defaultDate={openDate}
-            subjects={data.subjects.map((s) => ({ id: s.id, name: s.shortName }))}
-            courseLinks={data.courseLinks.filter((c) => !editing.subjectId || c.subjectId === editing.subjectId)}
-            onCancel={() => setDlEditorId(null)}
-            onSave={(patch, linkIds) => {
-              if (dlEditorId === 'new') {
-                const id = `dl-${crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)}`
-                addDeadline({
-                  title: patch.title,
-                  dueDate: patch.dueDate,
-                  time: patch.time,
-                  notes: patch.notes,
-                  subjectId: patch.subjectId,
-                }, id)
-                // H8: attach chosen course links to the new deadline.
-                if (linkIds && linkIds.length > 0) setDeadlineCourseLinks(id, linkIds)
-              } else if (dlEditorId) {
-                updateDeadline(dlEditorId, patch)
-                if (linkIds !== undefined) setDeadlineCourseLinks(dlEditorId, linkIds)
-              }
-              setDlEditorId(null)
-            }}
-          />
+          <DeadlineForm id={dlEditorId === 'new' ? undefined : dlEditorId!} defaultDate={openDate} onClose={() => setDlEditorId(null)} />
         )}
       </Sheet>
       <PasteDeadlineSheet open={pasteOpen} onClose={() => setPasteOpen(false)} />
-    </div>
-  )
-}
-
-interface DlDraft {
-  title: string
-  dueDate: DateStr
-  time?: string
-  notes?: string
-  subjectId?: string
-}
-
-function DeadlineForm({
-  initial,
-  defaultDate,
-  subjects,
-  courseLinks = [],
-  onCancel,
-  onSave,
-}: {
-  initial: Deadline
-  defaultDate: DateStr
-  subjects: { id: string; name: string }[]
-  /** H8: this subject's special-course links, to attach to the deadline. */
-  courseLinks?: CourseLink[]
-  onCancel: () => void
-  /** linkIds is undefined when the form can't manage links (no courses offered). */
-  onSave: (d: DlDraft, linkIds?: string[]) => void
-}) {
-  const [draft, setDraft] = useState<DlDraft>({
-    title: initial.title,
-    dueDate: initial.dueDate || defaultDate,
-    time: initial.time,
-    notes: initial.notes,
-    subjectId: initial.subjectId,
-  })
-  // H8: checkboxes for attaching course links ("WAD certificates: 6 of 10 done").
-  const [linkSel, setLinkSel] = useState<string[]>(initial.courseLinkIds ?? [])
-  const valid = draft.title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(draft.dueDate)
-  return (
-    <div className="card">
-      <b>{initial.id === 'new' ? 'New deadline' : 'Edit deadline'}</b>
-      <div style={{ marginTop: 10, display: 'grid', gap: 10 }}>
-        <div>
-          <label className="small-label">Title</label>
-          <input
-            value={draft.title}
-            placeholder="What is due"
-            onChange={(e) => setDraft((x) => ({ ...x, title: e.target.value }))}
-          />
-        </div>
-        <div className="field-row">
-          <div className="grow">
-            <label className="small-label">Due date</label>
-            <input type="date" value={draft.dueDate} onChange={(e) => setDraft((x) => ({ ...x, dueDate: e.target.value }))} />
-          </div>
-          <div className="grow">
-            <label className="small-label">Time (optional)</label>
-            <input type="time" value={draft.time ?? ''} onChange={(e) => setDraft((x) => ({ ...x, time: e.target.value || undefined }))} />
-          </div>
-        </div>
-        {subjects.length > 0 && (
-          <div>
-            <label className="small-label">Subject (optional)</label>
-            <select
-              value={draft.subjectId ?? ''}
-              onChange={(e) => setDraft((x) => ({ ...x, subjectId: e.target.value || undefined }))}
-            >
-              <option value="">— none —</option>
-              {subjects.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div>
-          <label className="small-label">Notes (optional)</label>
-          <input value={draft.notes ?? ''} onChange={(e) => setDraft((x) => ({ ...x, notes: e.target.value || undefined }))} />
-        </div>
-        {/* H8: attach this subject's special courses so the deadline shows "N of M done". */}
-        {courseLinks.length > 0 && (
-          <div>
-            <label className="small-label">Linked special courses ({linkSel.length} selected)</label>
-            <div style={{ display: 'grid', gap: 4, maxHeight: 140, overflowY: 'auto' }}>
-              {courseLinks.map((c) => (
-                <label key={c.id} className="row" style={{ gap: 8, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={linkSel.includes(c.id)}
-                    onChange={() =>
-                      setLinkSel((sel) => (sel.includes(c.id) ? sel.filter((x) => x !== c.id) : [...sel, c.id]))
-                    }
-                  />
-                  <span>{c.name} <span className="msg">· {c.status}</span></span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-        <div className="msg">Reminder fires per your Settings lead time.</div>
-        <div className="row" style={{ gap: 8 }}>
-          <button className="secondary big-btn grow" onClick={onCancel}>Cancel</button>
-          <button className="primary big-btn grow" disabled={!valid} onClick={() => valid && onSave(draft, courseLinks.length > 0 ? linkSel : undefined)}>Save</button>
-        </div>
-      </div>
     </div>
   )
 }
