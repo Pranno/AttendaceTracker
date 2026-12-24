@@ -2,7 +2,7 @@
 
 Chronological log of what has been built. Newest first. See [REQUIREMENTS.md](REQUIREMENTS.md) for the feature matrix and current gaps.
 
-## 2026-12-24 — v1.8: semester end, monthly plan and email fixes
+## Next version (not released) — semester end, monthly plan and email fixes
 - **Semester end**: no classes are scheduled, counted or announced after the semester end date; Today says the semester is finished.
 - **Monthly plan**: past classes nobody marked are no longer "left" — they count like on the subject card (assumed %, or present); finished months show the percentage they ended on; a two-period lab marked once is one class.
 - **Reminders**: archiving, deleting all data or restoring cancels the old deadlines' reminders; ones left behind by older versions are cleaned up at start.
