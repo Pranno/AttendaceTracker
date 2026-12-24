@@ -3,10 +3,13 @@
 // Batch rule: each class can be tagged with a batch (A1/A2/A3…); untagged = whole class.
 // The weekly grid shows only your batch's classes + whole-class ones (Settings → Class & batch).
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useApp } from '../data/store'
 import { applyImport } from '../logic/applyImport'
-import type { ClassType, DateStr } from '../data/model'
+import { switchTimetable } from '../logic/newTimetable'
+import { timetableStartOf } from '../logic/timetableStart'
+import RunsSince, { type Since } from './RunsSince'
+import type { ClassType, DateStr, Slot } from '../data/model'
 import { slotMatchesBatch } from '../data/model'
 import { formatShort, monthKey, todayStr, weekdayName } from '../logic/dates'
 import { parseTimetableText, parseTimetablePages, filterByBatch, distinctBatches, keepOnlyBatch } from '../logic/timetableImport'
@@ -252,11 +255,21 @@ export default function Timetable() {
 
   /** An entry the importer could not read fully (no day/time, or flagged). */
   const isProblem = (e: ParsedEntry) => e.needsReview || !e.weekday || !e.startTime
-  function confirmImport() {
+  // The import differs from the timetable in use: ask whether it replaces it.
+  const [askReplace, setAskReplace] = useState<{ missing: Slot[] } | null>(null)
+  const [replaceFrom, setReplaceFrom] = useState<DateStr>(today)
+  useEffect(() => setAskReplace(null), [parsed])
+  function confirmImport(answer?: 'replace' | 'add') {
     if (!parsed) return
     // Everything is computed up front from the current data so we know what
     // was NOT saved — those entries used to be dropped without a word.
-    const { subjects, newSlots, notSaved, alreadyThere } = applyImport(data, parsed, legendSubjects, today)
+    const { subjects, newSlots, notSaved, alreadyThere, missing } = applyImport(data, parsed, legendSubjects, today)
+    if (!answer && missing.length > 0 && newSlots.length + alreadyThere > 0) {
+      setAskReplace({ missing })
+      return
+    }
+    setAskReplace(null)
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(replaceFrom) ? replaceFrom : today
     // J2: the monthly plan starts from the month after the timetable was
     // first confirmed. Set once — re-imports later don't move it back.
     const nextMonthMk = (() => {
@@ -266,13 +279,12 @@ export default function Timetable() {
       return monthKey(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01` as DateStr)
     })()
     setData((d) => ({
-      ...d,
+      ...(answer === 'replace' ? switchTimetable(d, newSlots, missing, from) : { ...d, slots: [...d.slots, ...newSlots] }),
       // existing subjects (possibly with enriched full names) + newly created ones
       subjects: [
         ...d.subjects.map((s) => subjects.find((x) => x.id === s.id) ?? s),
         ...subjects.filter((x) => !d.subjects.some((s) => s.id === x.id)),
       ],
-      slots: [...d.slots, ...newSlots],
       settings: d.settings.planStartMonth ? d.settings : { ...d.settings, planStartMonth: nextMonthMk },
     }))
     setImportText('')
@@ -309,6 +321,8 @@ export default function Timetable() {
   // Tapping a day that already has a matching lecture (added by mistake)
   // removes it right away — no need to hunt for it and delete it later.
   const [selectedDays, setSelectedDays] = useState<number[]>([1])
+  const [since, setSince] = useState<Since>(null)
+  const startDay = timetableStartOf(data, today)
 
   function submitSubject() {
     if (!shortName.trim()) return
@@ -363,6 +377,10 @@ export default function Timetable() {
       setLectureMsg('The end time must be after the start time (use 24-hour time: 2 PM = 14:00).')
       return
     }
+    if (startDay < today && !since) {
+      setLectureMsg('Choose since when this class runs.')
+      return
+    }
     const skipped: string[] = []
     let added = 0
     for (const wd of selectedDays) {
@@ -381,7 +399,7 @@ export default function Timetable() {
         batch: batch.trim().toUpperCase() || undefined,
         validFrom: today,
         validUntil: null,
-      })
+      }, { fromExactDate: startDay < today && since === 'today' })
     }
     const b = batch.trim().toUpperCase()
     const hidden = b && !slotMatchesBatch(b, myBatch)
@@ -560,7 +578,21 @@ export default function Timetable() {
                   </div>
                 )
               })()}
-              {importResult ? (
+              {askReplace && !importResult ? (
+                <div className="card" style={{ marginTop: 10 }}>
+                  <b>Is this a new timetable?</b>
+                  <div className="msg" style={{ marginTop: 4 }}>
+                    {askReplace.missing.length} of your current classes {askReplace.missing.length === 1 ? 'is' : 'are'} not in it:{' '}
+                    {askReplace.missing.slice(0, 4).map((x) => `${data.subjects.find((y) => y.id === x.subjectId)?.shortName ?? '?'} ${weekdayName(x.weekday)} ${x.startTime}`).join(', ')}
+                    {askReplace.missing.length > 4 ? ` and ${askReplace.missing.length - 4} more` : ''}.
+                  </div>
+                  <label className="small-label" style={{ display: 'block', marginTop: 8 }}>New timetable starts on</label>
+                  <input type="date" value={replaceFrom} onChange={(e) => setReplaceFrom(e.target.value)} />
+                  <div className="msg">Attendance before that day stays as it is.</div>
+                  <button className="primary big-btn" style={{ marginTop: 8, width: '100%' }} onClick={() => confirmImport('replace')}>Replace the old timetable</button>
+                  <button className="secondary big-btn" style={{ marginTop: 8, width: '100%' }} onClick={() => confirmImport('add')}>Keep the old classes too</button>
+                </div>
+              ) : importResult ? (
                 <div className="row" style={{ marginTop: 10 }}>
                   <button className="secondary grow" onClick={() => { setParsed(null); setImportResult(null); setImportOpen(false) }}>
                     Done
@@ -568,7 +600,7 @@ export default function Timetable() {
                 </div>
               ) : (
                 <div className="row" style={{ marginTop: 10 }}>
-                  <button className="primary grow" onClick={confirmImport}>
+                  <button className="primary grow" onClick={() => confirmImport()}>
                     Confirm &amp; save {parsed.filter((e) => !isProblem(e)).length} classes
                   </button>
                 </div>
@@ -694,6 +726,7 @@ export default function Timetable() {
           placeholder="Batch (optional)"
         />
 
+        <RunsSince start={startDay} today={today} value={since} onChange={setSince} />
         <div style={{ marginTop: 12 }}>
           <button
             className="primary"

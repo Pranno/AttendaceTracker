@@ -18,6 +18,7 @@ import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWi
 import { dueText, isOver } from './due'
 import { cancelDeadlineNotification, notifyNow } from './reminders'
 import { deadlineReaderOf } from './smartDeadlines'
+import { findSameDeadline, type Match } from './sameDeadline'
 import { AUTO_ADD_DEFAULT, categorize, collegeDomain as collegeDomainFor, emailCategory, fromCollege } from './deadlineCategory'
 
 const LAST_CHECK = 'at.gmail.lastAutoCheck.v1'
@@ -30,12 +31,13 @@ export interface EmailApi {
   updateSuggestions?: (patch: Map<string, Partial<Suggestion>>) => void
   dropSuggestions?: (ids: string[]) => void
   deleteDeadline?: (id: string) => void
+  updateDeadline?: (id: string, patch: Partial<Deadline>) => void
   markEmailsRead?: (messageIds: string[]) => void
 }
 
 /** The parts of the app store the email check needs. */
 export function emailApiOf(
-  app: Required<Pick<EmailApi, 'addSuggestions' | 'addDeadline' | 'deleteDeadline' | 'markEmailsRead'>> & {
+  app: Required<Pick<EmailApi, 'addSuggestions' | 'addDeadline' | 'deleteDeadline' | 'updateDeadline' | 'markEmailsRead'>> & {
     setData: (updater: (d: AppData) => AppData) => void
   },
 ): EmailApi {
@@ -43,6 +45,7 @@ export function emailApiOf(
     addSuggestions: app.addSuggestions,
     addDeadline: app.addDeadline,
     deleteDeadline: app.deleteDeadline,
+    updateDeadline: app.updateDeadline,
     markEmailsRead: app.markEmailsRead,
     updateSuggestions: (patch) =>
       app.setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (patch.has(x.id) ? { ...x, ...patch.get(x.id) } : x)) })),
@@ -158,6 +161,11 @@ function saveStatus(st: AutoStatus) {
   window.dispatchEvent(new Event(EMAIL_CHECKED_EVENT))
 }
 
+/** The deadline this suggestion repeats or changes, if you have it already. */
+export function matchOf(data: Pick<AppData, 'deadlines' | 'subjects'>, s: Suggestion): Match | null {
+  return s.date ? findSameDeadline(data, { title: s.title, dueDate: s.date, time: s.time, subjectId: s.subjectId, source: s.sourceSnippet }) : null
+}
+
 /** Should this email suggestion go straight into the deadlines? */
 export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], collegeDomain: string | null): boolean {
   if (settings.emailAutoAdd === false || !s.date || s.undone) return false
@@ -174,7 +182,6 @@ export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], coll
 export async function importBackgroundAdds(data: AppData, api: EmailApi): Promise<AppData> {
   const items = await takeBackgroundAdded()
   if (!items.length) return data
-  const keys = new Set(data.deadlines.map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
   const seen = new Set([...data.suggestions.map((s) => s.messageId), ...(data.readEmailIds ?? [])].filter(Boolean))
   const sugs: Suggestion[] = []
   const deadlines = [...data.deadlines]
@@ -194,9 +201,7 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
       category: categorize(it.title, it.snippet),
       status: 'added',
     }
-    const key = `${it.dueDate}|${it.title.trim().toLowerCase()}`
-    if (!keys.has(key)) {
-      keys.add(key)
+    if (matchOf({ subjects: data.subjects, deadlines }, sug)?.kind !== 'same') {
       const id = `dl_${sug.id}`
       api.addDeadline({ title: it.title, dueDate: it.dueDate, time: sug.time, sourceText: sug.sourceSnippet }, id)
       sug.autoDeadlineId = id
@@ -277,14 +282,23 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
   }
 
   const autoAdded: Suggestion[] = []
-  const takenKeys = new Set(data.deadlines.filter((d) => !gone.has(d.id)).map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
+  // what is in the list, growing as this check adds to it
+  const have: Pick<AppData, 'deadlines' | 'subjects'> = { subjects: data.subjects, deadlines: data.deadlines.filter((d) => !gone.has(d.id)) }
   const tryAdd = (s: Suggestion): Suggestion => {
     if (!shouldAutoAdd(s, data.settings, domain)) return s
-    const key = `${s.date}|${s.title.trim().toLowerCase()}`
-    if (takenKeys.has(key)) return { ...s, status: 'added' as const } // never add the same deadline twice
-    takenKeys.add(key)
+    const match = matchOf(have, s)
+    if (match?.kind === 'same') {
+      // a repeat or reminder; at most it adds the time that was missing
+      if (s.time && !match.deadline.time && !match.deadline.done) {
+        api.updateDeadline?.(match.deadline.id, { time: s.time })
+        have.deadlines = have.deadlines.map((d) => (d.id === match.deadline.id ? { ...d, time: s.time } : d))
+      }
+      return { ...s, status: 'added' as const }
+    }
+    if (match?.kind === 'moved') return s // a new date for one you have: you confirm it
     const id = `dl_${s.id}`
     api.addDeadline({ title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, sourceText: s.sourceSnippet }, id)
+    have.deadlines.push({ id, title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, done: false, tentative: false, reminderDates: [] })
     const added = { ...s, status: 'added' as const, autoDeadlineId: id }
     autoAdded.push(added)
     return added

@@ -139,6 +139,8 @@ export interface Subject {
    * calculated/assumed figures for that subject (J6). */
   typedAttended?: number
   typedHeld?: number
+  /** The day the typed totals are up to. Classes after it are counted on top. */
+  typedAsOf?: DateStr
   /** F2 (Stretch): optional separate threshold for this subject. */
   thresholdOverride?: number
   /** M6: nicknames used by the reminder reader, e.g. ["maths", "calculus"]. */
@@ -164,6 +166,9 @@ export interface Slot {
   validFrom: DateStr
   /** null = until replaced or the semester ends. */
   validUntil: DateStr | null
+  /** validFrom was chosen (a new class, a changed timetable): don't move it
+   *  when the semester dates are set later. */
+  fixedStart?: boolean
 }
 
 // ---------------- Batch rules (user requirement + doc T8) ----------------

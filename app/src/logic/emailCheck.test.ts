@@ -22,7 +22,7 @@ vi.mock('./gmailNative', async (orig) => ({
   backgroundNotifiedIds: async () => [],
   backgroundPendingCount: async () => 0,
 }))
-import { autoCheckEmail, checkEmailForDeadlines, whyNotAutoAdded, type EmailApi } from './emailCheck'
+import { autoCheckEmail, checkEmailForDeadlines, matchOf, whyNotAutoAdded, type EmailApi } from './emailCheck'
 
 let data: AppData
 const api: EmailApi = {
@@ -31,6 +31,7 @@ const api: EmailApi = {
   deleteDeadline: (id) => { data = { ...data, deadlines: data.deadlines.filter((d) => d.id !== id) } },
   dropSuggestions: (ids) => { data = { ...data, suggestions: data.suggestions.filter((s) => !ids.includes(s.id)) } },
   markEmailsRead: (ids) => { data = { ...data, readEmailIds: [...(data.readEmailIds ?? []), ...ids] } },
+  updateDeadline: (id, p) => { data = { ...data, deadlines: data.deadlines.map((d) => (d.id === id ? { ...d, ...p } : d)) } },
   updateSuggestions: (p) => { data = { ...data, suggestions: data.suggestions.map((s) => (p.has(s.id) ? { ...s, ...p.get(s.id) } : s)) } },
 }
 const mail = (id: string, subject: string, body: string, date = '2026-12-23'): InboxMessage =>
@@ -103,6 +104,30 @@ describe('an email is dealt with once', () => {
     gmail.inbox = [submission]
     await Promise.all([autoCheckEmail(() => data, api), check()])
     expect(list()).toHaveLength(1)
+  })
+})
+
+describe('repeats and new dates', () => {
+  it('a reminder email does not add a second deadline, but fills in the time', async () => {
+    gmail.inbox = [mail('a', 'DBMS', 'DBMS assignment submission by 30 Jan')]
+    await check()
+    gmail.inbox = [mail('b', 'DBMS', 'Reminder: DBMS assignment on 30 Jan 5 pm')]
+    await check()
+    expect(data.deadlines.map((d) => [d.title, d.dueDate, d.time])).toEqual([['DBMS assignment submission', '2027-01-30', '17:00']])
+    gmail.inbox = [mail('c', 'DBMS', 'Final reminder: submit DBMS assignment by 30 Jan')]
+    data = { ...data, deadlines: data.deadlines.map((d) => ({ ...d, done: true })) }
+    await check()
+    expect(data.deadlines).toHaveLength(1) // finished: not again
+  })
+  it('an extended date waits for you, linked to the old one', async () => {
+    gmail.inbox = [mail('a', 'DBMS', 'DBMS assignment submission by 30 Jan')]
+    await check()
+    gmail.inbox = [mail('b', 'DBMS', 'DBMS assignment submission extended from 30 Jan to 5 Feb')]
+    await check()
+    expect(list()).toEqual(['DBMS assignment submission 2027-01-30'])
+    const s = data.suggestions.find((x) => x.messageId === 'b')!
+    expect([s.status, s.date]).toEqual(['new', '2027-02-05'])
+    expect(matchOf(data, s)).toMatchObject({ kind: 'moved', deadline: { dueDate: '2027-01-30' } })
   })
 })
 

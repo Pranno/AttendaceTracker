@@ -216,7 +216,7 @@ final class GmailCheck {
                 boolean junk = exclude != null
                     && (exclude.matcher(subject + "\n" + found.lines).find() || EmailDates.count(exclude, body) >= 2);
                 boolean wanted = important != null && important.matcher(subject).find();
-                if (wanted && college && !junk) {
+                if (wanted && college && !junk && !found.moved) {
                     String title = subject.isEmpty() ? "Email deadline" : (subject.length() > 90 ? subject.substring(0, 90) : subject);
                     JSONObject item = new JSONObject();
                     item.put("messageId", id);

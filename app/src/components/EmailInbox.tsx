@@ -10,7 +10,7 @@ import { todayStr } from '../logic/dates'
 import { dueText } from '../logic/due'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
-import { checkEmailForDeadlines, emailApiOf, whyNotAutoAdded } from '../logic/emailCheck'
+import { checkEmailForDeadlines, emailApiOf, matchOf, whyNotAutoAdded } from '../logic/emailCheck'
 import { collegeDomain } from '../logic/deadlineCategory'
 import { CATEGORY_LABEL } from '../logic/deadlineCategory'
 import EmailCheckStatus from './EmailCheckStatus'
@@ -27,7 +27,7 @@ import {
 
 export default function EmailInbox({ compact = false }: { compact?: boolean }) {
   const app = useApp()
-  const { data, setData, addSuggestions, deleteDeadline, acceptSuggestion, dismissSuggestion, clearSeenSuggestions } = app
+  const { data, setData, addSuggestions, deleteDeadline, updateDeadline, acceptSuggestion, dismissSuggestion, clearSeenSuggestions } = app
   const latest = useRef(app)
   latest.current = app
   const [connected, setConnected] = useState(false)
@@ -247,6 +247,20 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
                 <div className="msg">
                   Due {s.date ? dueText({ dueDate: s.date, time: s.time }) : '—'} · from {s.sourceSnippet.slice(0, 60)}
                 </div>
+                {(() => {
+                  const m = matchOf(data, s)
+                  if (!m || m.kind === 'other-date') return null
+                  if (m.kind === 'same') return <div className="msg">Already in your deadlines.</div>
+                  return (
+                    <div className="msg">
+                      Looks like a new date for “{m.deadline.title}” (now {dueText(m.deadline)}).{' '}
+                      <button className="link-btn" style={{ fontSize: 12 }} onClick={() => {
+                        updateDeadline(m.deadline.id, { dueDate: s.date!, time: s.time, tentative: false })
+                        setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (x.id === s.id ? { ...x, status: 'added' as const } : x)) }))
+                      }}>Change its date</button>
+                    </div>
+                  )
+                })()}
                 {(() => {
                   const why = s.cameFrom === 'gmail' && s.messageId ? whyNotAutoAdded(s, data.settings, collegeDomain(data.settings, email)) : null
                   return why ? <div className="msg" style={{ fontSize: 12, opacity: 0.8 }}>Not added by itself: {why}</div> : null

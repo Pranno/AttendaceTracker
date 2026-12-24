@@ -5,7 +5,8 @@
 // B5:  back to X%: N = ceil((min×held − 100×attended) ÷ (100 − min))
 // J4/J5: past unmarked classes count at the assumed % (rounded to
 //        nearest whole class); marked ones are exact and leave the
-//        assumed pool. B8/J6: typed totals replace everything.
+//        assumed pool. B8/J6: typed totals replace everything up to the
+//        day they were typed for; later classes count on top.
 // Data rules: attended ≤ held, both ≥ 0; timetable edits apply from
 //        their validFrom onward (past days keep what they had).
 // ============================================================
@@ -118,6 +119,13 @@ export function countFromOf(data: AppData, today: DateStr): DateStr {
   return first && first < today ? first : today
 }
 
+/** Up to which day the typed ERP totals count, or null if there are none (or
+ *  "count from today only" is on, which ignores them). */
+export function typedUntil(data: AppData, subject: Subject | undefined, today: DateStr): DateStr | null {
+  if (!subject || subject.typedHeld === undefined || data.settings.ignorePastAttendance) return null
+  return subject.typedAsOf ?? addDays(today, -1)
+}
+
 export interface SubjectTotals {
   subjectId: string
   /** Classes counted as held (No class excluded). */
@@ -136,8 +144,11 @@ export interface SubjectTotals {
  * Compute held/attended for one subject over a date range.
  * - Marks inside the range are counted exactly.
  * - Past (before `today`) unmarked scheduled classes count toward held, and
- *   contribute round(assumed% × count) attended (J5) — unless the subject has
- *   typed ERP totals, which replace all of it (B8/J6).
+ *   contribute round(assumed% × count) attended (J5).
+ * - Typed ERP totals (B8/J6) replace all of it up to the day they are for;
+ *   classes after that day are added. (They used to replace later marks too,
+ *   so "you're safe" stayed on screen however many classes were missed.) For a
+ *   range that ends before that day the typed totals say nothing.
  * - Future unmarked classes are not counted at all.
  */
 export function computeSubjectTotals(
@@ -157,6 +168,9 @@ export function computeSubjectTotals(
   // earlier marks and the percentage never built up.)
   const countFrom = countFromOf(data, today)
   if (ignorePast && rangeStart < countFrom) rangeStart = countFrom
+  const typedDay = typedUntil(data, subj, today)
+  const usesTyped = typedDay !== null && rangeEnd >= typedDay
+  if (usesTyped) rangeStart = addDays(typedDay, 1)
   const unmarkedPresent = !!data.settings.unmarkedAsPresent
   let held = 0
   let attended = 0
@@ -203,10 +217,10 @@ export function computeSubjectTotals(
   const assumedPct = ignorePast ? 0 : data.settings.assumedPastAttendance
   attended += Math.round((assumedPct / 100) * unmarkedPast)
 
-  const usesTyped = !ignorePast && subj?.typedHeld !== undefined
   if (usesTyped && subj) {
-    held = Math.max(0, subj.typedHeld ?? 0)
-    attended = Math.min(held, Math.max(0, subj.typedAttended ?? 0))
+    const typedHeld = Math.max(0, subj.typedHeld ?? 0)
+    held += typedHeld
+    attended += Math.min(typedHeld, Math.max(0, subj.typedAttended ?? 0))
   }
 
   // Data rule: attended never exceeds held, neither below 0.
@@ -221,10 +235,6 @@ export function computeSubjectTotals(
       if (slot && slot.subjectId !== subjectId) convertedCount += 1
     }
   }
-
-  // Stretch #5: a typed ERP total already includes any swapped lectures, so
-  // don't show the "converted" note when B8 totals replace the calculation.
-  if (usesTyped) convertedCount = 0
 
   return { subjectId, held, attended, unmarkedPast, usesTypedTotals: usesTyped, convertedCount }
 }

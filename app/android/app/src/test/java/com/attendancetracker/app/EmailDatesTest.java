@@ -107,4 +107,12 @@ public class EmailDatesTest {
         assertEquals(Collections.emptyList(), EmailDates.upcoming("Report submission 24 Dec 9 am", now, null, null).dates);
         assertEquals("17:00", EmailDates.upcoming("Report submission 24 Dec 5 pm", now, null, null).time);
     }
+
+    @Test
+    public void aMovedDateIsLeftToTheApp() {
+        Calendar now = Calendar.getInstance();
+        now.set(2026, Calendar.DECEMBER, 24, 15, 30);
+        assertEquals(true, EmailDates.upcoming("DBMS submission extended from 30 Jan to 5 Feb", now, null, null).moved);
+        assertEquals(false, EmailDates.upcoming("DBMS submission by 30 Jan", now, null, null).moved);
+    }
 }

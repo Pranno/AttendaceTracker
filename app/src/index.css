@@ -961,3 +961,11 @@ body.viewer-open .pillnav, body.viewer-open .fab { display: none; }
 .gmail-id-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
 .gmail-id-row span { font-size: 12px; color: var(--soft); min-width: 88px; }
 .gmail-id-row code { font-size: 12px; background: color-mix(in srgb, var(--soft) 14%, transparent); padding: 3px 6px; border-radius: 6px; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+
+/* ---------- "changes are not being saved" (storage full) ---------- */
+.save-warning {
+  position: sticky; top: 0; z-index: 60;
+  max-width: 480px; margin: 0 auto; padding: 12px 16px;
+  background: var(--danger); color: #fff; font-size: 13px; line-height: 1.45;
+}
+.save-warning b { font-size: 15px; }

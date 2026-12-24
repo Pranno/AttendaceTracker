@@ -94,10 +94,35 @@ describe('each deadline is announced 8 times', () => {
     expect(armed('dl_1')).toHaveLength(8)
   })
   it('never more than Android allows, soonest first', () => {
-    const data = { ...EMPTY_DATA, deadlines: Array.from({ length: 100 }, (_, i) => ({ id: `d${i}`, title: 't', dueDate: '2027-03-01', done: false, tentative: false, reminderDates: [] })) }
+    const data = { ...EMPTY_DATA, deadlines: Array.from({ length: 100 }, (_, i) => ({ id: `d${i}`, title: 't', dueDate: '2027-03-01', time: `${String(8 + Math.floor(i / 12)).padStart(2, '0')}:${String((i % 12) * 5).padStart(2, '0')}`, done: false, tentative: false, reminderDates: [] })) }
     const plan = R.plannedDeadlineReminders(data, new Date())
     expect(plan).toHaveLength(300)
     expect(plan[0].at <= plan[299].at).toBe(true)
+  })
+})
+
+describe('several at the same time', () => {
+  const all = () => [...os.pending.values()] as N[]
+  it('are one notification, and split up again when one is done', async () => {
+    act(() => {
+      app.addDeadline({ title: 'Lab file', dueDate: '2027-01-30' }, 'dl_2')
+      app.addDeadline({ title: 'Quiz', dueDate: '2027-01-30', time: '09:00' }, 'dl_3')
+    })
+    await settle()
+    expect(armed('dl_1')).toHaveLength(0)
+    expect(armed('dl_3')).toHaveLength(8) // its own times
+    const both = all().filter((n) => n.title === '⏰ 2 deadlines coming up')
+    expect(both).toHaveLength(8)
+    expect(both[0].body.split('\n')).toEqual(['10 days left: Report — due 30 Jan · finish by 29 Jan, 11:59 PM', '10 days left: Lab file — due 30 Jan · finish by 29 Jan, 11:59 PM'])
+    act(() => app.toggleDeadlineDone('dl_2'))
+    await settle()
+    expect(all().filter((n) => /coming up/.test(n.title))).toHaveLength(0)
+    expect(armed('dl_1')).toHaveLength(8)
+  })
+  it('5:59 PM (6 hours left) joins the 6 PM day reminders', async () => {
+    act(() => app.addDeadline({ title: 'Form', dueDate: '2027-01-27' }, 'dl_2')) // 3-day… of dl_1: 26 Jan 18:00; 6 h of dl_2: 26 Jan 17:59
+    await settle()
+    expect(all().filter((n) => n.schedule.at.getDate() === 26 && n.schedule.at.getHours() >= 17 && n.schedule.at.getHours() <= 18).map((n) => n.title)).toEqual(['⏰ 2 deadlines coming up'])
   })
 })
 

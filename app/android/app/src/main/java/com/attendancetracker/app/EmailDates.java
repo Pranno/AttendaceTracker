@@ -53,12 +53,15 @@ final class EmailDates {
         final List<String> dates;
         /** "HH:MM" the first of them is due, or "" if no time is written. */
         final String time;
+        /** It moves a date ("extended to…"): the app asks whether to change the old deadline. */
+        final boolean moved;
         /** The lines they were on. */
         final String lines;
 
         Found(List<String> dates, String time, String lines) {
             this.dates = dates;
             this.time = time;
+            this.moved = MOVED.matcher(lines).find();
             this.lines = lines;
         }
     }
@@ -99,6 +102,8 @@ final class EmailDates {
 
     // ---- times: the same rules as src/logic/timeText.ts ----
 
+    /** CHANGE_RE in src/logic/sameDeadline.ts */
+    private static final Pattern MOVED = Pattern.compile("\\b(?:extended|extension|postponed|preponed|re-?scheduled|revised|shifted|pushed|new (?:date|deadline))\\b", CI);
     private static final Pattern TIME_LINE = Pattern.compile("^\\W*(?:time|timings?|at|by|before|till|until|latest)\\b", CI);
     private static final String T = "(\\d{1,2})(?:\\s?[:.]\\s?([0-5]\\d))?";
     private static final String MER = "(a\\.?m\\b\\.?|p\\.?m\\b\\.?|noon\\b|midnight\\b)";

@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Archive, CalendarDays, CalendarRange, LayoutGrid, Plus, Settings2, SunMedium } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Sheet } from './ui/parts'
-import { useApp } from '../data/store'
+import { timetableStart, useApp } from '../data/store'
+import RunsSince, { type Since } from './RunsSince'
 import { slotMatchesBatch, type ClassType, type DateStr } from '../data/model'
 import { todayStr } from '../logic/dates'
 import DeadlineForm from './DeadlineForm'
@@ -132,6 +133,8 @@ function QuickAddSheet({
 
   const [subjectId, setSubjectId] = useState('')
 
+  const [since, setSince] = useState<Since>(null)
+  const startDay = timetableStart(data, today)
   const [lectureMsg, setLectureMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
@@ -146,6 +149,7 @@ function QuickAddSheet({
     }
     const dup = data.slots.some((x) => x.weekday === weekday && x.startTime === startTime && x.subjectId === subjectId && x.validUntil === null)
     if (dup) return setLectureMsg({ ok: false, text: `${DAYS[weekday - 1]} ${startTime} already has this class.` })
+    if (startDay < today && !since) return setLectureMsg({ ok: false, text: 'Choose since when this class runs.' })
     addSlot({
       subjectId,
       weekday,
@@ -157,7 +161,7 @@ function QuickAddSheet({
       batch: b || undefined,
       validFrom: today,
       validUntil: null,
-    })
+    }, { fromExactDate: startDay < today && since === 'today' })
     if (weekday === 7 && !data.settings.sundayClasses) updateSettings({ sundayClasses: true })
     const subj = data.subjects.find((x) => x.id === subjectId)
     setLectureMsg({ ok: true, text: `Added ${subj?.shortName ?? 'class'} every ${DAYS[weekday - 1]} ${startTime}–${endTime}. It’s on the Timetable and Calendar now.` })
@@ -223,6 +227,7 @@ function QuickAddSheet({
             <label>Batch</label>
             <input value={batch} onChange={e=>setBatch(e.target.value)} placeholder="Batch (optional)" />
           </div>
+          <RunsSince start={startDay} today={today} value={since} onChange={setSince} />
           {lectureMsg && <div className={`msg ${lectureMsg.ok ? '' : 'danger'}`} style={{ margin: '8px 0' }}>{lectureMsg.text}</div>}
           <button className="primary big-btn" onClick={submitLecture}>Add lecture</button>
         </div>

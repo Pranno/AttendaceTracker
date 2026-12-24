@@ -126,16 +126,32 @@ interface Planned { id: number; title: string; body: string; at: Date }
  *  rest follow when the app is opened again. */
 const MAX_DEADLINE_ALARMS = 300
 
-/** Every reminder still to come, soonest first. Pure — testable. */
+/** Reminders this close together become one notification (6 PM day reminders
+ *  and the "6 hours before 11:59 PM" one at 5:59 PM). */
+const TOGETHER_MS = 2 * 60_000
+
+/** Every reminder still to come, soonest first; several at the same time are
+ *  one notification listing them. Pure — testable. */
 export function plannedDeadlineReminders(data: AppData, now: Date): Planned[] {
-  const out: Planned[] = []
+  const single: (Planned & { line: string })[] = []
   for (const dl of data.deadlines) {
     if (dl.done || !dl.dueDate) continue
     for (const r of reminderTimes(dl, data.settings.notificationTime)) {
-      if (r.at > now) out.push({ id: notifIdFor(dl.id, r.stage), title: `⏰ ${r.title}`, body: reminderBody(dl, now), at: r.at })
+      if (r.at > now) single.push({ id: notifIdFor(dl.id, r.stage), title: `⏰ ${r.title}`, body: reminderBody(dl, now), at: r.at, line: `${r.title}: ${reminderBody(dl, now)}` })
     }
   }
-  return out.sort((a, b) => a.at.getTime() - b.at.getTime()).slice(0, MAX_DEADLINE_ALARMS)
+  single.sort((a, b) => a.at.getTime() - b.at.getTime())
+  const groups: (typeof single)[] = []
+  for (const p of single) {
+    const g = groups[groups.length - 1]
+    if (g && p.at.getTime() - g[0].at.getTime() <= TOGETHER_MS) g.push(p)
+    else groups.push([p])
+  }
+  return groups.slice(0, MAX_DEADLINE_ALARMS).map((g) =>
+    g.length === 1
+      ? { id: g[0].id, title: g[0].title, body: g[0].body, at: g[0].at }
+      : { id: notifIdFor('together', g[0].at.getTime()), title: `⏰ ${g.length} deadlines coming up`, body: g.map((p) => p.line).join('\n'), at: g[0].at },
+  )
 }
 
 /** Ids of every notification waiting in the OS scheduler. */

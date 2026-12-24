@@ -116,6 +116,8 @@ function cleanTitle(line: string, dueIdx: number): string {
   t = t.replace(/\b\d{1,2}\s*[/.]\s*\d{1,2}(?:[/.]\d{2,4})?\b/g, '')
   t = t.replace(/\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}\b/g, '')
   t = stripNamedDates(t)
+  t = t.replace(/^\W*(?:(?:gentle|kind|final|last|important)\s+)?reminder\b\s*(?:[:–—-]+|for\b|to\b|that\b)?\s*/i, '')
+  t = t.replace(/\b(?:(?:is|are|has been|have been|was)\s+)?(?:further\s+)?(?:extended|postponed|preponed|re-?scheduled|shifted|pushed)\b(?:\s+from\b)?(?:\s*\b(?:to|till|until)\b)*/gi, '')
   // keep the task type ("registration", "exam", "form"); drop only filler
   t = t.replace(FILLER, '')
   // strip filler words at boundaries per M7 ("at", "on", "before", "by")
@@ -147,7 +149,9 @@ export function extractDeadlines(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const dm = parseDayMonth(line)
+    // "extended from 30 Jan to 5 Feb": the date after the change counts
+    const moved = /\b(?:extended|postponed|preponed|re-?scheduled|revised|shifted|pushed|changed)\b.*?\b(?:to|till|until)\b(.*)$/i.exec(line)
+    const dm = (moved && parseDayMonth(moved[1])) || parseDayMonth(line)
     if (!dm) continue
     const hasKeyword = KEYWORD.test(line)
     if (!hasKeyword) continue

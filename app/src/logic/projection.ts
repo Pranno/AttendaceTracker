@@ -35,7 +35,7 @@
 // ============================================================
 
 import type { AppData, DateStr, Slot } from '../data/model'
-import { computeSubjectTotals, conversionFor, countFromOf, isHoliday, markFor, slotsForDate } from './attendance'
+import { computeSubjectTotals, conversionFor, countFromOf, isHoliday, markFor, slotsForDate, typedUntil } from './attendance'
 import { addDays, daysInMonth, monthKey, pad2 } from './dates'
 
 /** The subject a period on `date`/`slot` counts toward (converted target wins). */
@@ -62,6 +62,8 @@ export interface SubjectMonthPlan {
   absentInMonth: number
   /** Past classes this month that were never marked (included in C) */
   unmarkedPast: number
+  /** Typed college totals up to this day are the base; classes above are the ones after it. */
+  typedUntil: DateStr | null
   /** How many of those count as attended (assumed % / "unmarked = present") */
   unmarkedAttended: number
   /** R: classes from today to the end of the month, not marked yet */
@@ -168,6 +170,11 @@ export function projectSubjectMonth(
   // from marks made today onward.
   const ignorePast = options?.ignorePast ?? data.settings.ignorePastAttendance
 
+  // Typed ERP totals (B8/J6) are for everything up to `typedDay`. Typed during
+  // this month, they already hold its first part: the plan starts after them.
+  const typedDay = ignorePast ? null : typedUntil(data, subj, today)
+  const typedThisMonth = typedDay !== null && typedDay >= monthStart && (typedDay <= monthEnd || kind === 'current')
+
   if (ignorePast) {
     // Standing up to prevMonthEnd: only classes already marked count.
     if (prevMonthEnd >= semStart) {
@@ -175,11 +182,10 @@ export function projectSubjectMonth(
       priorHeld = priorTotals.held
       priorAttended = priorTotals.attended
     }
-  } else if (subj.typedHeld !== undefined && !isProjection) {
-    // B8 / J6: Typed ERP totals replace assumed/calculated totals
+  } else if (typedThisMonth) {
     priorHeld = Math.max(0, subj.typedHeld ?? 0)
     priorAttended = Math.min(priorHeld, Math.max(0, subj.typedAttended ?? 0))
-  } else if (prevMonthEnd >= semStart) {
+  } else if (prevMonthEnd >= semStart || (typedDay !== null && typedDay < monthStart)) {
     // Compute standing before this month
     if (!isProjection) {
       // For current or past month, evaluate exact standing up to prevMonthEnd
@@ -205,6 +211,7 @@ export function projectSubjectMonth(
             const m = markFor(data, walk, slot.id)
             if (m === 'noclass' || m === 'cancelled') continue
             if (walk === today && m !== null) continue // already counted
+            if (typedDay !== null && walk <= typedDay) continue // inside the typed totals
             priorHeld += 1
             priorAttended += 1 // J11 assumption: attended
           }
@@ -223,7 +230,8 @@ export function projectSubjectMonth(
   const unmarkedPresent = !!data.settings.unmarkedAsPresent
 
   // "Start counting from today only": days before counting began are not part of the plan.
-  const countFrom = ignorePast ? countFromOf(data, today) : null
+  // The same goes for days the typed totals already cover.
+  const countFrom = ignorePast ? countFromOf(data, today) : typedThisMonth ? addDays(typedDay!, 1) : null
   let d = monthStart
   while (d <= monthEnd) {
     const holiday = isHoliday(data, d) || (countFrom !== null && d < countFrom)
@@ -268,6 +276,7 @@ export function projectSubjectMonth(
       presentInMonth: 0,
       absentInMonth: 0,
       unmarkedPast: 0,
+      typedUntil: null,
       unmarkedAttended: 0,
       classesLeft: 0,
       neededTotal: 0,
@@ -333,6 +342,7 @@ export function projectSubjectMonth(
     presentInMonth,
     absentInMonth,
     unmarkedPast,
+    typedUntil: typedThisMonth ? typedDay : null,
     unmarkedAttended,
     classesLeft,
     neededTotal,

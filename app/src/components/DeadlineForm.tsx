@@ -8,6 +8,7 @@ import type { DateStr } from '../data/model'
 import { addDays, todayStr } from '../logic/dates'
 import { clock, dueText, hasTime, isOver, reminderTimes, type Due } from '../logic/due'
 import { formatShort } from '../logic/dates'
+import { findSameDeadline } from '../logic/sameDeadline'
 
 /** Date + optional exact time. */
 export function DueInputs({ due, onChange }: { due: Due; onChange: (d: Due) => void }) {
@@ -76,6 +77,7 @@ export default function DeadlineForm({
   // H8: attached course links ("WAD certificates: 6 of 10 done")
   const [links, setLinks] = useState<string[]>(old?.courseLinkIds ?? [])
   const courses = data.courseLinks.filter((c) => (subjectId ? c.subjectId === subjectId : !!old && links.includes(c.id)))
+  const match = title.trim() && validDate(due.dueDate) ? findSameDeadline(data, { title, dueDate: due.dueDate, subjectId: subjectId || undefined }, id) : null
   const valid = title.trim().length > 0 && validDate(due.dueDate)
 
   function save() {
@@ -102,6 +104,11 @@ export default function DeadlineForm({
       </div>
       <DueInputs due={due} onChange={setDue} />
       <DueHint due={due} dayTime={data.settings.notificationTime} />
+      {match && (
+        <div className="msg" style={{ color: 'var(--limit)' }}>
+          You already have “{match.deadline.title}” on {dueText(match.deadline)}{match.deadline.done ? ' (done)' : ''}.
+        </div>
+      )}
       {data.subjects.length > 0 && (
         <div>
           <label className="small-label">Subject (optional)</label>

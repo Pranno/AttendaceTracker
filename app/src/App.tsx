@@ -14,6 +14,7 @@ import Timetable from './components/Timetable'
 import Locker from './components/Locker'
 import Settings from './components/Settings'
 import Onboarding from './components/Onboarding'
+import SaveWarning from './components/SaveWarning'
 import { Capacitor } from '@capacitor/core'
 import { StatusBar, Style } from '@capacitor/status-bar'
 import { autoCheckEmail, emailApiOf } from './logic/emailCheck'
@@ -145,6 +146,7 @@ export default function App() {
         <StatusBarTint />
         <EmailAutoChecker />
         <OnboardingShell go={go} onShownChange={setShowOnboarding} />
+        <SaveWarning onOpenSettings={() => go('settings')} />
         {tab === 'today' && <Today go={go} />}
         {tab === 'calendar' && <Calendar />}
         {tab === 'timetable' && <TimetableView />}

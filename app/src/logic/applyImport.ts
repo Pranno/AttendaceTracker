@@ -4,6 +4,7 @@
 
 import type { AppData, DateStr, Slot, Subject } from '../data/model'
 import { newId } from '../data/model'
+import { classesNotIn, sameClass } from './newTimetable'
 import { timetableStartOf } from './timetableStart'
 import { entriesToSlots, type ParsedEntry } from './timetableImport'
 
@@ -18,6 +19,8 @@ export interface ImportOutcome {
   notSaved: ParsedEntry[]
   /** classes skipped because the timetable already has exactly that class */
   alreadyThere: number
+  /** current classes that are not in the imported timetable */
+  missing: Slot[]
 }
 
 export function applyImport(
@@ -50,9 +53,6 @@ export function applyImport(
   // Importing the same timetable twice used to add every class a second time
   // (each showed twice and was counted twice). Skip classes the timetable
   // already has, and identical rows inside this import.
-  const sameClass = (a: Omit<Slot, 'id'>, b: Omit<Slot, 'id'>) =>
-    a.subjectId === b.subjectId && a.weekday === b.weekday && a.startTime === b.startTime &&
-    a.endTime === b.endTime && a.type === b.type && (a.batch ?? '') === (b.batch ?? '')
   const active = data.slots.filter((s) => s.validUntil === null || s.validUntil >= today)
   const newSlots: Slot[] = []
   let alreadyThere = 0
@@ -63,5 +63,5 @@ export function applyImport(
     }
     newSlots.push({ ...s, id: newId('slot') })
   }
-  return { subjects, newSlots, notSaved: [...parsed.filter(isProblemEntry), ...unmatched], alreadyThere }
+  return { subjects, newSlots, notSaved: [...parsed.filter(isProblemEntry), ...unmatched], alreadyThere, missing: classesNotIn(data, slots, today) }
 }

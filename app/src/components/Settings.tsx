@@ -19,7 +19,7 @@ import { AUTO_ADD_DEFAULT, CATEGORY_LABEL, type DeadlineCategory } from '../logi
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import type { ExtractedHoliday } from '../logic/holidays'
 import FoundHolidays from './FoundHolidays'
-import FoundDeadline from './FoundDeadline'
+import FoundDeadlines from './FoundDeadlines'
 import { todayStr, formatShort } from '../logic/dates'
 import { countFromOf } from '../logic/attendance'
 import { clock } from '../logic/due'
@@ -36,10 +36,9 @@ import { openExternal } from './Locker'
 // preview detected deadlines, edit/select, then save the chosen ones.
 // ------------------------------------------------------------
 function DeadlinePaste() {
-  const { data, addDeadline } = useApp()
+  const { data } = useApp()
   const [text, setText] = useState('')
   const [results, setResults] = useState<ExtractedDeadline[] | null>(null)
-  const [checked, setChecked] = useState<boolean[]>([])
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [holidays, setHolidays] = useState<ExtractedHoliday[]>([])
 
@@ -54,36 +53,13 @@ function DeadlinePaste() {
     setReading(false)
     setResults(r)
     if (fallbackReason) {
-      setChecked(r.map(() => true))
       setSavedMsg(`Smart reader unavailable (${fallbackReason}) — used the Standard reader.`)
       return
     }
-    setChecked(r.map(() => true))
     setSavedMsg(null)
   }
 
-  function save() {
-    if (!results) return
-    let n = 0
-    results.forEach((d, i) => {
-      if (!checked[i] || !d.dueDate) return
-      // match subject hint to an existing subject id when possible
-      const sub = d.subjectHint
-        ? data.subjects.find(
-            (s) => s.shortName.toLowerCase() === d.subjectHint!.toLowerCase() ||
-                   s.fullName.toLowerCase().includes(d.subjectHint!.toLowerCase()),
-          )
-        : undefined
-      addDeadline({
-        title: d.title,
-        dueDate: d.dueDate,
-        time: d.time,
-        subjectId: sub?.id,
-        tentative: d.tentative,
-        sourceText: text.slice(0, 500),
-      })
-      n++
-    })
+  function onSaved(n: number) {
     setSavedMsg(n > 0 ? `Saved ${n} deadline${n === 1 ? '' : 's'} ✓` : 'Nothing selected.')
     setResults(null)
     setText('')
@@ -115,20 +91,7 @@ function DeadlinePaste() {
             <div className="card msg">No deadlines or holidays detected — check the message has a date and says what it is (a submission, test, registration, holiday…).</div>
           )}
           <FoundHolidays items={holidays} />
-          {results.map((d, i) => (
-            <FoundDeadline
-                key={i}
-                item={d}
-                checked={checked[i]}
-                onToggle={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
-                onChange={(x) => setResults((rs) => rs!.map((y, j) => (j === i ? x : y)))}
-              />
-            ))}
-          {results.length > 0 && (
-            <button className="primary big-btn grow" style={{ marginTop: 6 }} onClick={save}>
-              Save {checked.filter(Boolean).length} selected
-            </button>
-          )}
+          <FoundDeadlines items={results} sourceText={text} onSaved={onSaved} />
         </div>
       )}
     </div>
@@ -386,11 +349,11 @@ export default function Settings() {
 
           <div className="settings-sub">Real totals from the college ERP</div>
         <div className="msg" style={{ marginBottom: 8 }}>
-          Typing totals replaces the app’s calculated figures for that subject.
+          The totals replace the app’s figures up to the day you choose. Classes after that day are added from your marks.
         </div>
         {data.subjects.length === 0 && <div className="card msg">No subjects yet.</div>}
         {data.subjects.map((sub) => (
-          <ErpRow key={sub.id} id={sub.id} short={sub.shortName} attended={sub.typedAttended} held={sub.typedHeld} />
+          <ErpRow key={sub.id} id={sub.id} short={sub.shortName} attended={sub.typedAttended} held={sub.typedHeld} asOf={sub.typedAsOf} />
         ))}
 
 
@@ -830,8 +793,12 @@ function ArchiveSection() {
         className="secondary big-btn grow"
         disabled={!hasLive}
         onClick={() => {
-          const entry = archiveSemester()
-          setDone(entry ? `Archived “${entry.label}”. Start the new timetable when ready.` : 'Nothing to archive yet.')
+          try {
+            const entry = archiveSemester()
+            setDone(entry ? `Archived “${entry.label}”. Start the new timetable when ready.` : 'Nothing to archive yet.')
+          } catch (err) {
+            setDone(err instanceof Error ? err.message : 'Could not archive.')
+          }
           refresh()
         }}
       >
@@ -859,7 +826,11 @@ function ArchiveSection() {
                 <button
                   className="danger big-btn grow"
                   onClick={() => {
-                    if (restoreArchive(a.id)) setDone(`Restored “${a.label}”. The previous data was archived for you.`)
+                    try {
+                      if (restoreArchive(a.id)) setDone(`Restored “${a.label}”. The previous data was archived for you.`)
+                    } catch (err) {
+                      setDone(err instanceof Error ? err.message : 'Could not restore.')
+                    }
                     setConfirmId(null)
                     refresh()
                   }}
@@ -978,7 +949,7 @@ export function GmailSetup() {
   )
 }
 
-function ErpRow({ id, short, attended, held }: { id: string; short: string; attended?: number; held?: number }) {
+function ErpRow({ id, short, attended, held, asOf }: { id: string; short: string; attended?: number; held?: number; asOf?: string }) {
   const { setData } = useApp()
 
   function set(a: string, h: string) {
@@ -990,7 +961,9 @@ function ErpRow({ id, short, attended, held }: { id: string; short: string; atte
         if (h.trim() === '') {
           delete next.typedHeld
           delete next.typedAttended
+          delete next.typedAsOf
         } else {
+          next.typedAsOf = todayStr() // new numbers are up to today, unless changed below
           next.typedHeld = Math.max(0, Number(h) || 0)
           next.typedAttended = Math.max(0, Number(a) || 0)
         }
@@ -1015,6 +988,14 @@ function ErpRow({ id, short, attended, held }: { id: string; short: string; atte
           <button className="chip" onClick={() => set('', '')}>Clear</button>
         )}
       </div>
+      {held !== undefined && (
+        <div style={{ marginTop: 6 }}>
+          <label className="small-label">Up to (last day in these numbers)</label>
+          <input type="date" value={asOf ?? ''} max={todayStr()}
+            onChange={(e) => e.target.value && setData((d) => ({ ...d, subjects: d.subjects.map((x) => (x.id === id ? { ...x, typedAsOf: e.target.value } : x)) }))} />
+          <div className="msg">Classes after this day are added from your marks.</div>
+        </div>
+      )}
     </div>
   )
 }

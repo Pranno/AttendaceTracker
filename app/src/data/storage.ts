@@ -3,6 +3,7 @@
 
 import type { AppData } from '../data/model'
 import { EMPTY_DATA, DEFAULT_SETTINGS } from '../data/model'
+import { addDays, todayStr } from '../logic/dates'
 import { saveGeneratedFile } from '../logic/nativeFiles'
 
 const KEY = 'attendancetracker.data.v1'
@@ -21,11 +22,35 @@ export function loadData(): AppData {
  *  versions exist (older snapshots would otherwise crash on `undefined`). */
 export function normalizeData(parsed: Partial<AppData> | null | undefined): AppData {
   const p = parsed && typeof parsed === 'object' ? parsed : {}
-  return repairTimetable({
+  return repairMovedMarks(repairTimetable({
     ...structuredClone(EMPTY_DATA),
     ...p,
     settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) },
+    // College totals typed before the app kept the day: they are up to now.
+    subjects: (p.subjects ?? []).map((s) => (s.typedHeld !== undefined && !s.typedAsOf ? { ...s, typedAsOf: todayStr() } : s)),
+  }))
+}
+
+/** Editing a class used to leave marks of that day on the old version, which had
+ *  just ended — so they no longer counted. Give them to the version that took
+ *  over, when there is exactly one it can be. */
+export function repairMovedMarks(d: AppData): AppData {
+  if (!Array.isArray(d.slots) || !Array.isArray(d.marks)) return d
+  const byId = new Map(d.slots.map((s) => [s.id, s]))
+  const marked = new Set(d.marks.map((m) => `${m.date}|${m.slotId}`))
+  let changed = false
+  const marks = d.marks.map((m) => {
+    const old = byId.get(m.slotId)
+    if (!old?.validUntil || m.date <= old.validUntil) return m
+    const next = d.slots.filter((s) =>
+      s.id !== old.id && s.subjectId === old.subjectId && s.weekday === old.weekday &&
+      s.validFrom === addDays(old.validUntil!, 1) && (s.validUntil === null || m.date <= s.validUntil))
+    if (next.length !== 1 || marked.has(`${m.date}|${next[0].id}`)) return m
+    changed = true
+    marked.add(`${m.date}|${next[0].id}`)
+    return { ...m, slotId: next[0].id, id: `${m.date}_${next[0].id}` }
   })
+  return changed ? { ...d, marks } : d
 }
 
 /** Safe one-way repairs for timetables saved by older versions:
@@ -85,13 +110,15 @@ export function repairTimetable(d: AppData): AppData {
   return changed ? { ...d, slots, marks, conversions } : d
 }
 
-export function saveData(data: AppData): void {
+/** Returns false if the phone refused (storage full / unavailable): the app
+ *  keeps running with the data in memory and shows a warning (SaveWarning). */
+export function saveData(data: AppData): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify(data))
+    return true
   } catch (err) {
-    // Storage full / unavailable (private mode): keep the app running with
-    // the in-memory state instead of crashing the render.
     console.warn('Could not save app data', err)
+    return false
   }
 }
 
@@ -141,7 +168,11 @@ export function listArchives(): ArchivedSemester[] {
 }
 
 export function saveArchive(entry: ArchivedSemester): void {
-  localStorage.setItem(ARCHIVE_PREFIX + entry.id, JSON.stringify(entry))
+  try {
+    localStorage.setItem(ARCHIVE_PREFIX + entry.id, JSON.stringify(entry))
+  } catch {
+    throw new Error('There isn’t enough storage to archive this semester, so nothing was changed. Export a backup, delete an older archived semester and try again.')
+  }
 }
 
 export function deleteArchive(id: string): void {

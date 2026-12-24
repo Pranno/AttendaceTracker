@@ -6,6 +6,8 @@ import type { ReactNode } from 'react'
 import type { AppData, CgpaSemester, LockerFile, Note, Syllabus, CourseLink, DateStr, Holiday, MarkStatus, Slot, Subject, Deadline, Suggestion } from '../data/model'
 import { newId } from '../data/model'
 import { clearFileBlobs, deleteFileBlobs } from '../logic/fileStore'
+import { findSameDeadline } from '../logic/sameDeadline'
+import { moveMarks } from '../logic/newTimetable'
 import { timetableStartOf } from '../logic/timetableStart'
 import { loadData, normalizeData, saveData, clearData, saveArchive, listArchives, deleteArchive, loadArchive } from '../data/storage'
 import type { ArchivedSemester } from '../data/storage'
@@ -15,6 +17,9 @@ import { cancelDeadlineNotification, syncDailyNotifications, syncDeadlineReminde
 
 interface AppApi {
   data: AppData
+  /** The phone refused to store the latest changes (see SaveWarning). */
+  saveFailed: boolean
+  retrySave: () => boolean
   setData: (updater: (d: AppData) => AppData) => void
   // ---- subjects & timetable (A6, A10) ----
   addSubject: (shortName: string, fullName: string) => Subject
@@ -107,8 +112,9 @@ const Ctx = createContext<AppApi | null>(null)
 export function AppProvider({ children }: { children: ReactNode }) {
   const [data, setRaw] = useState<AppData>(() => loadData())
 
+  const [saveFailed, setSaveFailed] = useState(false)
   useEffect(() => {
-    saveData(data)
+    setSaveFailed(!saveData(data))
   }, [data])
 
   // Native: keep the two recurring daily notifications (evening nudge + next-day
@@ -138,6 +144,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     return {
       data,
+      saveFailed,
+      retrySave() {
+        const ok = saveData(data)
+        setSaveFailed(!ok)
+        return ok
+      },
       setData,
 
       addSubject(shortName, fullName) {
@@ -205,7 +217,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // keep showing and the new one appears on every past weekday too.
         setRaw((d) => {
           const validFrom = opts?.fromExactDate ? slot.validFrom : timetableStart(d, slot.validFrom)
-          return { ...d, slots: [...d.slots, { ...slot, validFrom, id: newId('slot') }] }
+          return { ...d, slots: [...d.slots, { ...slot, validFrom, id: newId('slot'), ...(opts?.fromExactDate ? { fixedStart: true } : {}) }] }
         })
       },
 
@@ -216,6 +228,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // counted twice in attendance. Now: old version ends yesterday, new
         // version starts on `date`; a class that only started today is just
         // updated in place.
+        const nextId = newId('slot')
         setRaw((d) => {
           const old = d.slots.find((s) => s.id === id)
           if (!old) return d
@@ -223,13 +236,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return { ...d, slots: d.slots.map((s) => (s.id === id ? { ...s, ...patch } : s)) }
           }
           const yesterday = addDays(date, -1)
-          return {
+          const next = { ...old, ...patch, id: nextId, validFrom: date, validUntil: old.validUntil, fixedStart: true }
+          // attendance already marked for that day (or later) goes along
+          return moveMarks({
             ...d,
-            slots: [
-              ...d.slots.map((s) => (s.id === id ? { ...s, validUntil: yesterday } : s)),
-              { ...old, ...patch, id: newId('slot'), validFrom: date, validUntil: old.validUntil },
-            ],
-          }
+            slots: [...d.slots.map((s) => (s.id === id ? { ...s, validUntil: yesterday } : s)), next],
+          }, id, nextId, date)
         })
       },
 
@@ -410,7 +422,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // manual add.
         // Not `this.addDeadline`: components destructure the API
         // (`const { acceptSuggestion } = useApp()`), leaving `this` undefined.
-        addDeadlineImpl({
+        const have = findSameDeadline(data, { title: sug.title, dueDate: sug.date, subjectId: sug.subjectId })
+        // already in the list → only tick the suggestion off
+        if (have?.kind !== 'same' || have.deadline.done) addDeadlineImpl({
           title: sug.title,
           dueDate: sug.date,
           time: sug.time,
@@ -512,11 +526,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   o.validUntil < sl.validFrom,
               )
             next.slots = next.slots.map((sl) =>
-              sl.validFrom > start && !isLaterVersion(sl) ? { ...sl, validFrom: start } : sl,
+              sl.validFrom > start && !sl.fixedStart && !isLaterVersion(sl) ? { ...sl, validFrom: start } : sl,
             )
           } else if (start && prevStart && start !== prevStart) {
             next.slots = next.slots.map((s) =>
-              s.validFrom === prevStart ? { ...s, validFrom: start } : s,
+              s.validFrom === prevStart && !s.fixedStart ? { ...s, validFrom: start } : s,
             )
           }
           return next
@@ -566,6 +580,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       deleteArchived(id) {
         deleteArchive(id)
+        if (saveFailed) setSaveFailed(!saveData(data)) // that may have made room
       },
 
       restoreArchive(id) {
@@ -595,7 +610,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return true
       },
     }
-  }, [data])
+  }, [data, saveFailed])
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

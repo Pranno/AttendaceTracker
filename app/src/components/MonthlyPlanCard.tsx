@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { SubjectMonthPlan } from '../logic/projection'
 import { projectSubjectMonth, planMonths } from '../logic/projection'
 import { useApp } from '../data/store'
-import { todayStr, monthKey } from '../logic/dates'
+import { formatShort, todayStr, monthKey } from '../logic/dates'
 import { StatusPill } from './ui/parts'
 import { subjectTileStyle, STATUS_VAR } from '../theme/tokens'
 import { useTheme } from '../theme/ThemeProvider'
@@ -213,6 +213,11 @@ export default function MonthlyPlanCard({
           >
             {plan.verdict}
           </div>
+          {plan.typedUntil && (
+            <div className="msg" style={{ fontSize: 12, marginTop: 4 }}>
+              Based on your college totals up to {formatShort(plan.typedUntil)}; these are the classes after that.
+            </div>
+          )}
           {plan.unmarkedPast > 0 && (
             <div className="msg" style={{ fontSize: 12, marginTop: 4 }}>
               {plan.unmarkedPast} past {plan.unmarkedPast === 1 ? 'class' : 'classes'} not marked —{' '}

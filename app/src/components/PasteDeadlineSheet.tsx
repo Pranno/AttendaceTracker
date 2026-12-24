@@ -9,7 +9,7 @@ import type { ExtractedDeadline } from '../logic/deadlines'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
 import type { ExtractedHoliday } from '../logic/holidays'
 import FoundHolidays from './FoundHolidays'
-import FoundDeadline from './FoundDeadline'
+import FoundDeadlines from './FoundDeadlines'
 import { todayStr } from '../logic/dates'
 
 export default function PasteDeadlineSheet({
@@ -19,10 +19,9 @@ export default function PasteDeadlineSheet({
   open: boolean
   onClose: () => void
 }) {
-  const { data, addDeadline } = useApp()
+  const { data } = useApp()
   const [text, setText] = useState('')
   const [results, setResults] = useState<ExtractedDeadline[] | null>(null)
-  const [checked, setChecked] = useState<boolean[]>([])
   const [savedCount, setSavedCount] = useState<number | null>(null)
 
   const reader = deadlineReaderOf(data.settings)
@@ -39,34 +38,10 @@ export default function PasteDeadlineSheet({
     setReading(false)
     if (fallbackReason) setReaderNote(`Smart reader unavailable (${fallbackReason}) — used the Standard reader.`)
     setResults(res)
-    setChecked(res.map(() => true))
     setSavedCount(null)
   }
 
-  function handleSave() {
-    if (!results) return
-    let count = 0
-    results.forEach((d, i) => {
-      if (!checked[i] || !d.dueDate) return
-      // Match hint to subject
-      const sub = d.subjectHint
-        ? data.subjects.find(
-            (s) =>
-              s.shortName.toLowerCase() === d.subjectHint!.toLowerCase() ||
-              s.fullName.toLowerCase().includes(d.subjectHint!.toLowerCase()),
-          )
-        : undefined
-
-      addDeadline({
-        title: d.title,
-        dueDate: d.dueDate,
-        time: d.time,
-        subjectId: sub?.id,
-        tentative: d.tentative,
-        sourceText: text.slice(0, 500),
-      })
-      count++
-    })
+  function handleSaved(count: number) {
     setSavedCount(count)
     setTimeout(() => {
       setResults(null)
@@ -143,26 +118,7 @@ export default function PasteDeadlineSheet({
 
             <FoundHolidays items={holidays} />
 
-            {results.map((d, i) => (
-              <FoundDeadline
-                key={i}
-                item={d}
-                checked={checked[i]}
-                onToggle={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))}
-                onChange={(x) => setResults((rs) => rs!.map((y, j) => (j === i ? x : y)))}
-              />
-            ))}
-
-            {results.length > 0 && (
-              <button
-                className="primary big-btn"
-                style={{ marginTop: 6 }}
-                disabled={checked.filter(Boolean).length === 0}
-                onClick={handleSave}
-              >
-                Save {checked.filter(Boolean).length} selected to Calendar
-              </button>
-            )}
+            <FoundDeadlines items={results} sourceText={text} onSaved={handleSaved} />
           </div>
         )}
       </div>
