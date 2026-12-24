@@ -65,7 +65,10 @@ public class EmailCheckAlarm extends BroadcastReceiver {
     private static void armAt(Context ctx, long at) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(ctx));
+        // Exact where allowed: an inexact alarm may be held back while the phone sleeps.
+        boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+        if (Build.VERSION.SDK_INT >= 23 && exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(ctx));
+        else if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(ctx));
         else am.set(AlarmManager.RTC_WAKEUP, at, intent(ctx));
     }
 
