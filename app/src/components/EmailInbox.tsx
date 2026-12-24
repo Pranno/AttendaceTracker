@@ -3,13 +3,13 @@
 // turns recent messages into Suggestions you accept or dismiss (I3/I4).
 // Fallback path: paste an email's text directly (works offline, zero setup).
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw, Check, X, Inbox, ClipboardPaste, Plug, Unplug } from 'lucide-react'
 import { useApp } from '../data/store'
 import { formatShort, todayStr } from '../logic/dates'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
-import { checkEmailForDeadlines, lastAutoStatus, whyNotAutoAdded } from '../logic/emailCheck'
+import { checkEmailForDeadlines, emailApiOf, lastAutoStatus, whyNotAutoAdded } from '../logic/emailCheck'
 import { collegeDomainOf } from '../logic/deadlineCategory'
 import { CATEGORY_LABEL } from '../logic/deadlineCategory'
 import { nativeSignIn, useNativeGmail } from '../logic/gmailNative'
@@ -24,7 +24,10 @@ import {
 } from '../logic/gmail'
 
 export default function EmailInbox({ compact = false }: { compact?: boolean }) {
-  const { data, setData, addSuggestions, addDeadline, deleteDeadline, acceptSuggestion, dismissSuggestion, clearSeenSuggestions } = useApp()
+  const app = useApp()
+  const { data, setData, addSuggestions, deleteDeadline, acceptSuggestion, dismissSuggestion, clearSeenSuggestions } = app
+  const latest = useRef(app)
+  latest.current = app
   const [connected, setConnected] = useState(false)
   const [email, setEmail] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -52,7 +55,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
     if (s.autoDeadlineId) deleteDeadline(s.autoDeadlineId)
     setData((d) => ({
       ...d,
-      suggestions: d.suggestions.map((x) => (x.id === s.id ? { ...x, status: 'new' as const, autoDeadlineId: undefined } : x)),
+      suggestions: d.suggestions.map((x) => (x.id === s.id ? { ...x, status: 'new' as const, autoDeadlineId: undefined, undone: true } : x)),
     }))
   }
 
@@ -113,7 +116,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
     setError(null)
     setNote(null)
     try {
-      const { checked, fresh, autoAdded, reader, fallbackReason } = await checkEmailForDeadlines(data, { addSuggestions, addDeadline, updateSuggestions: (patch) => setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (patch.has(x.id) ? { ...x, ...patch.get(x.id) } : x)) })) }, { notify: true })
+      const { checked, fresh, autoAdded, reader, fallbackReason } = await checkEmailForDeadlines(() => latest.current.data, emailApiOf(app), { notify: true })
       const how = reader === 'smart' ? ' (read by Smart AI)' : ''
       const review = fresh.length - autoAdded.length
       setNote(

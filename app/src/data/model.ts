@@ -291,6 +291,8 @@ export interface Suggestion {
   from?: string
   /** Added to deadlines automatically (can be undone); id of that deadline. */
   autoDeadlineId?: string
+  /** The user undid the automatic add — never add it by itself again. */
+  undone?: boolean
 }
 
 /** Event (record, section I calendar events). */
@@ -379,6 +381,9 @@ export interface AppData {
   scores: Score[]
   courseLinks: CourseLink[]
   suggestions: Suggestion[]
+  /** Gmail messages already dealt with (newest last). Kept when the email
+   *  history is cleared, so their deadlines don't come back. */
+  readEmailIds?: string[]
   events: CalendarEvent[]
   /** Stretch #5: converted lectures (subject swap on a given day). */
   conversions: Conversion[]

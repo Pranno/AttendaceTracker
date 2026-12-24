@@ -289,8 +289,9 @@ function parseMessage(msg: { id: string; snippet?: string; internalDate?: string
   }
 }
 
-/** Fetch the most recent `max` messages and parse deadline candidates from each. */
-export async function fetchInbox(max = 25, cfg = loadGmailConfig()): Promise<InboxMessage[]> {
+/** Fetch the most recent `max` messages, plus the ones in `alsoIds` even if
+ *  they are older than that. */
+export async function fetchInbox(max = 25, cfg = loadGmailConfig(), alsoIds: string[] = []): Promise<InboxMessage[]> {
   const native = useNativeGmail()
   if (!native && !cfg) throw new Error('Gmail is not set up. Add your Google Cloud Client ID in Settings first.')
   let token = native ? await nativeToken() : await getFreshToken(cfg!)
@@ -315,7 +316,7 @@ export async function fetchInbox(max = 25, cfg = loadGmailConfig()): Promise<Inb
     throw new Error(`Could not load messages (${listRes.status})${why ? `: ${why}` : '.'}`)
   }
   const list = (await listRes.json()) as { messages?: { id: string }[] }
-  const ids = (list.messages ?? []).map((m) => m.id)
+  const ids = [...new Set([...(list.messages ?? []).map((m) => m.id), ...alsoIds])]
   const msgs = await Promise.all(
     ids.map(async (id) => {
       const r = await fetch(`${API_BASE}/messages/${id}?format=full`, {
@@ -348,7 +349,7 @@ export async function parseMessagesWith(
   reader: DeadlineReader,
 ): Promise<{ parsed: ParsedMessage[]; reader: DeadlineReader; fallbackReason?: string }> {
   const res = await readDeadlinesFromMessages(
-    messages.map((m) => ({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n') })),
+    messages.map((m) => ({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n'), date: m.date })),
     todayStr(),
     subjects,
     reader,

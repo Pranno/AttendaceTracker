@@ -85,7 +85,7 @@ describe('Section J: Monthly Attendance Plan worked examples (threshold 80%)', (
     d.marks.push({ id: 'm1', date: '2026-11-02', slotId: 'sl_2026-11-02_0', status: 'absent' })
     d.marks.push({ id: 'm2', date: '2026-11-02', slotId: 'sl_2026-11-02_1', status: 'absent' })
 
-    const plan = projectSubjectMonth(d, 'subj_maths', '2026-11', '2026-11-03')
+    const plan = projectSubjectMonth(d, 'subj_maths', '2026-11', '2026-11-02') // same day: the other classes are still to come
     expect(plan.classesInMonth).toBe(100)
     expect(plan.absentInMonth).toBe(2)
     expect(plan.classesLeft).toBe(98)

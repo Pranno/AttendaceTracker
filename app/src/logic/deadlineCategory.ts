@@ -38,16 +38,21 @@ export function categorize(...texts: (string | undefined)[]): DeadlineCategory {
 /** Java-compatible regex for emails that are never added by themselves. */
 export const EXCLUDE_PATTERN = `(?i)${OTHER.source}`
 
-/** Regex source (Java-compatible) for the background email check: subjects
- *  worth a notification for the chosen categories. */
+/** Regex source (Java-compatible) for the background email check: subjects that
+ *  belong to the chosen categories. Uses the same word lists as `categorize`:
+ *  the separate list it had matched word beginnings ("Feedback" as "fee",
+ *  "Formal" as "form") and added holiday notices as deadlines. */
 export function importantSubjectPattern(cats: DeadlineCategory[]): string {
   const parts: string[] = []
-  if (cats.includes('exam')) parts.push('exam', 'test', 'quiz', 'viva', 'mid[- ]?sem', 'end[- ]?sem', 'hall ticket', 'admit card')
-  if (cats.includes('submission')) parts.push('assignment', 'submission', 'submit', 'lab file', 'journal', 'project', 'report', 'presentation', 'seminar')
-  if (cats.includes('form')) parts.push('form', 'registration', 'register', 'enrol', 'fee', 'payment')
-  if (cats.includes('event')) parts.push('fest', 'festival', 'annual day', 'sports day', 'cultural', 'convocation', 'orientation', 'holiday', 'vacation', 'closed')
-  if (cats.includes('other')) parts.push('deadline', 'last date', 'due')
-  return parts.length ? `(?i)\\b(${parts.join('|')})` : ''
+  if (cats.includes('exam')) parts.push(EXAM.source)
+  if (cats.includes('submission')) parts.push(SUBMISSION.source)
+  if (cats.includes('form')) parts.push(FORM.source)
+  if (cats.includes('event')) parts.push(EVENT.source)
+  if (cats.includes('other')) parts.push('\\b(?:deadline|last date|due)\\b')
+  if (!parts.length) return ''
+  // "exam form" is a form, not an exam — leave it out when forms aren't wanted
+  const notForms = cats.includes('form') ? '' : `^(?!.*${EXAM_FORM.source})`
+  return `(?i)${notForms}${notForms ? '.*' : ''}(?:${parts.join('|')})`
 }
 
 const PUBLIC_MAIL = /^(gmail|googlemail|yahoo|outlook|hotmail|live|icloud|proton|protonmail|rediffmail|aol)\./i

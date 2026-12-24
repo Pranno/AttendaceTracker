@@ -4,6 +4,7 @@
 // → { label, startDate, endDate }. Reviewed by the user before saving.
 
 import type { DateStr } from '../data/model'
+import { MONTH_WORD, namedDates, stripNamedDates } from './dateText'
 
 export interface ExtractedHoliday {
   label: string
@@ -19,7 +20,7 @@ export const HOLIDAY_RE =
   /\b(holidays?|vacation|vacations|(?:will )?(?:remain )?closed|no (?:lectures?|classes|college)|lectures? (?:will )?not be (?:conducted|held)|classes (?:are |will be )?(?:suspended|cancelled|canceled|off)|college (?:is |will be )?off|declared (?:a )?(?:holiday|off)|diwali break|winter break|summer break|mid[- ]?term break|puja break|festive break)\b/i
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
-const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*'
+const MON = `(${MONTH_WORD})`
 const ORD = '(?:st|nd|rd|th)?'
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -40,13 +41,8 @@ function datesIn(line: string): DM[] {
     out.push({ d: Number(m[1]), m: Number(m[2]), y: year(m[3]), at: m.index ?? 0 })
   }
   for (const m of line.matchAll(/\b(\d{1,2})-(\d{1,2})-(\d{2,4})\b/g)) out.push({ d: Number(m[1]), m: Number(m[2]), y: year(m[3]), at: m.index ?? 0 })
-  // 25th Nov [2026] / Nov 25 [2026]
-  for (const m of line.matchAll(new RegExp(`\\b(\\d{1,2})${ORD}\\s+(?:of\\s+)?${MON}(?:,?\\s+(\\d{4}))?`, 'gi'))) {
-    out.push({ d: Number(m[1]), m: MONTHS.indexOf(m[2].toLowerCase().slice(0, 3)) + 1, y: year(m[3]), at: m.index ?? 0 })
-  }
-  for (const m of line.matchAll(new RegExp(`\\b${MON}\\s+(\\d{1,2})${ORD}\\b(?:,?\\s+(\\d{4}))?`, 'gi'))) {
-    out.push({ d: Number(m[2]), m: MONTHS.indexOf(m[1].toLowerCase().slice(0, 3)) + 1, y: year(m[3]), at: m.index ?? 0 })
-  }
+  // 25th Nov [2026] / 25-Nov-2026 / Nov 25 [2026]
+  out.push(...namedDates(line))
   return out.sort((a, b) => a.at - b.at)
 }
 
@@ -67,10 +63,9 @@ function resolve(dm: DM, today: DateStr): { date: DateStr; rolled: boolean } | n
 function labelOf(line: string): string {
   const reason = /\b(?:on account of|due to|on the occasion of|occasion of|for|in view of|celebrat(?:e|ing))\s+(.+)$/i.exec(line)
   const clean = (t: string) =>
-    t
+    stripNamedDates(t
       .replace(/\b\d{1,2}\s*[/.-]\s*\d{1,2}(?:[/.-]\d{2,4})?\b/g, '')
-      .replace(new RegExp(`\\b\\d{1,2}${ORD}\\s*(?:to|till|until|-|–)?\\s*(?:\\d{1,2}${ORD}\\s+)?(?:of\\s+)?${MON}(?:,?\\s+\\d{4})?`, 'gi'), '')
-      .replace(new RegExp(`\\b${MON}\\s+\\d{1,2}${ORD}(?:,?\\s+\\d{4})?`, 'gi'), '')
+      .replace(new RegExp(`\\b\\d{1,2}${ORD}\\s*(?:to|till|until|-|–)?\\s*(?:\\d{1,2}${ORD}\\s+)?(?:of\\s+)?${MON}(?:,?\\s+\\d{4})?`, 'gi'), ''))
       .replace(/[*_~"“”]+/g, '')
       .replace(/\s+/g, ' ')
       .replace(/^[\s,.;:–—-]+|[\s,.;:!–—-]+$/g, '')

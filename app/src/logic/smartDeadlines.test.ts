@@ -105,3 +105,15 @@ describe('Smart reader: holidays', () => {
     expect(r.items).toEqual([])
   })
 })
+
+describe('emails read by Smart: dates without a year', () => {
+  const item = { title: 'DBMS exam', dueDate: '2027-11-05', yearPrinted: false, sourceLine: 'held on 5 Nov' }
+  it('are the ones nearest the day the email was sent', () => {
+    expect(toExtracted([item], [], '2026-12-24', '2026-12-23')[0].dueDate).toBe('2026-11-05')
+    expect(toExtracted([{ ...item, dueDate: '2027-01-05' }], [], '2026-12-24', '2026-12-23')[0].dueDate).toBe('2027-01-05')
+  })
+  it('a printed year, or a pasted message, is left alone', () => {
+    expect(toExtracted([{ ...item, yearPrinted: true }], [], '2026-12-24', '2026-12-23')[0].dueDate).toBe('2027-11-05')
+    expect(toExtracted([item], [], '2026-12-24')[0].dueDate).toBe('2027-11-05')
+  })
+})

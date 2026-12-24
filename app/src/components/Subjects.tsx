@@ -10,7 +10,7 @@ import CgpaPlanner from './CgpaPlanner'
 import SyllabusView from './SyllabusView'
 import { useApp } from '../data/store'
 import type { DateStr } from '../data/model'
-import { buildReport, computeSubjectTotals, freshData, summarizeSubject } from '../logic/attendance'
+import { buildReport, computeSubjectTotals, freshData, isAfterSemester, summarizeSubject } from '../logic/attendance'
 import { projectSubjectMonth } from '../logic/projection'
 import { todayStr, weekdayName, monthKey } from '../logic/dates'
 import { SectionTitle, StatusPill } from './ui/parts'
@@ -139,7 +139,7 @@ function SubjectDetail({ subjectId, go, onClose }: { subjectId: string; go: (t: 
       <div className="card" style={subjectTileStyle(subjIdx, active)}>
         <b>{summary.name}</b>
         <div className="class-meta">{summary.attended}/{summary.held} classes attended · target {summary.threshold}%</div>
-        <div style={{ marginTop: 6 }}><b>{summary.message}</b></div>
+        <div style={{ marginTop: 6 }}><b>{isAfterSemester(data, today) && summary.held > 0 ? `Semester finished at ${summary.percent.toFixed(1)}%.` : summary.message}</b></div>
       </div>
 
       {/* F2 (Stretch): per-subject threshold override. */}

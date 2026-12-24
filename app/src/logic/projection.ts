@@ -12,14 +12,17 @@
 //
 // Done so far this month:
 //   p = classes marked Present, a = classes marked Absent.
-//   Classes left: R = C - p - a.
+//   u = classes on days already past that were never marked. They are over,
+//   so they are not "left": like on the subject card they count at the
+//   assumed % (or as present, or not at all when counting from today only).
+//   Classes left: R = classes from today on that aren't marked yet.
 //
 // Needed by end of month:
 //   smallest whole number of attended classes to stay >= threshold t:
 //   ceil(t * (H + C) / 100).
 //
 // Must attend (N):
-//   max(0, needed - (A + p)).
+//   max(0, needed - (A + p + attended part of u)).
 //
 // Can skip:
 //   R - N.
@@ -27,62 +30,13 @@
 // Out of reach:
 //   when N > R. Can skip = 0.
 //   Achievable end-of-month percentage: (A + p + R) / (H + C) * 100 (1 dec).
+//
+// Finished month, or nothing left in it: just the percentage it ended on.
 // ============================================================
 
 import type { AppData, DateStr, Slot } from '../data/model'
-import { slotMatchesBatch } from '../data/model'
-import { computeSubjectTotals, conversionFor, countFromOf, isHoliday, markFor } from './attendance'
-import { addDays, daysInMonth, monthKey, pad2, weekdayOf } from './dates'
-
-const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
-
-/** Raw (unmerged) slots scheduled for a date, honouring validFrom/validUntil,
- *  Sundays and batch. Kept unmerged on purpose: lab-pair merging happens
- *  separately below so that a pair already stored as ONE long block (e.g. an
- *  imported PDF timetable: 10:15–12:15) is NOT swallowed by merging with its
- *  neighbour period the way attendance.ts's full pipeline would. */
-function rawSlotsOnDate(data: AppData, date: DateStr): Slot[] {
-  const wd = weekdayOf(date)
-  if (wd === 7 && !data.settings.sundayClasses) return []
-  return data.slots.filter(
-    (s) =>
-      s.weekday === wd &&
-      date >= s.validFrom &&
-      (s.validUntil === null || date <= s.validUntil) &&
-      slotMatchesBatch(s.batch, data.settings.myBatch),
-  )
-}
-
-/** Mark-aware lab-pair deduplication (college rule: one practical spanning
- *  two consecutive periods = ONE counted session). Unlike mergeLabPairs it
- *  only collapses a back-to-back pair when BOTH halves share the same mark
- *  status — because Today/Calendar write marks per period, so two differently
- *  marked halves are genuinely two sessions for the projection. Long blocks
- *  (>= ~90 min) count as one session on their own. */
-function rawSlotsForDate(data: AppData, date: DateStr): Slot[] {
-  const sorted = [...rawSlotsOnDate(data, date)].sort((a, b) => a.startTime.localeCompare(b.startTime))
-  const out: Slot[] = []
-  for (const s of sorted) {
-    const prev = out[out.length - 1]
-    if (
-      prev &&
-      prev.type === 'lab' &&
-      s.type === 'lab' &&
-      prev.subjectId === s.subjectId &&
-      prev.endTime === s.startTime &&
-      (prev.batch ?? '') === (s.batch ?? '') &&
-      prev.teacher === s.teacher &&
-      markFor(data, date, prev.id) === markFor(data, date, s.id)
-    ) {
-      // Keep the first slot's id — that's where Today/Calendar store the mark.
-      out[out.length - 1] = { ...prev, endTime: s.endTime > prev.endTime ? s.endTime : prev.endTime }
-      continue
-    }
-    out.push(s)
-  }
-  // Sanity guard: drop zero/negative-duration artifacts.
-  return out.filter((s) => mins(s.endTime) > mins(s.startTime) || s.startTime === s.endTime)
-}
+import { computeSubjectTotals, conversionFor, countFromOf, isHoliday, markFor, slotsForDate } from './attendance'
+import { addDays, daysInMonth, monthKey, pad2 } from './dates'
 
 /** The subject a period on `date`/`slot` counts toward (converted target wins). */
 function ownerOf(data: AppData, date: DateStr, slot: Slot): string {
@@ -106,11 +60,15 @@ export interface SubjectMonthPlan {
   presentInMonth: number
   /** a: marked Absent this month */
   absentInMonth: number
-  /** R: classes left in this month (C - p - a) */
+  /** Past classes this month that were never marked (included in C) */
+  unmarkedPast: number
+  /** How many of those count as attended (assumed % / "unmarked = present") */
+  unmarkedAttended: number
+  /** R: classes from today to the end of the month, not marked yet */
   classesLeft: number
   /** Needed by end of month: ceil(t * (H + C) / 100) */
   neededTotal: number
-  /** N: must attend = max(0, needed - (A + p)) */
+  /** N: must attend = max(0, needed - attended so far) */
   mustAttend: number
   /** Can skip: R - N (0 when out of reach) */
   canSkip: number
@@ -203,6 +161,7 @@ export function projectSubjectMonth(
 
   let priorHeld = 0
   let priorAttended = 0
+  let priorUnmarked = 0 // unmarked classes already inside priorAttended at the assumed %
 
   // "Start fresh" mode (F-settings toggle): nothing before today counts — no
   // ERP carry-over, no assumed past attendance. The month plan builds only
@@ -227,6 +186,7 @@ export function projectSubjectMonth(
       const priorTotals = computeSubjectTotals(effData, subjectId, semStart, prevMonthEnd, today)
       priorHeld = priorTotals.held
       priorAttended = priorTotals.attended
+      priorUnmarked = priorTotals.unmarkedPast
     } else {
       // J11: For a month that has not started, assume every class before it is attended
       // Standing up to today:
@@ -240,7 +200,7 @@ export function projectSubjectMonth(
       let walk = today
       while (walk <= prevMonthEnd) {
         if (!isHoliday(data, walk)) {
-          const slots = rawSlotsForDate(data, walk).filter((sl) => ownerOf(data, walk, sl) === subjectId)
+          const slots = slotsForDate(data, walk).filter((sl) => ownerOf(data, walk, sl) === subjectId)
           for (const slot of slots) {
             const m = markFor(data, walk, slot.id)
             if (m === 'noclass' || m === 'cancelled') continue
@@ -258,6 +218,9 @@ export function projectSubjectMonth(
   let classesInMonth = 0
   let presentInMonth = 0
   let absentInMonth = 0
+  let unmarkedPast = 0
+  let classesLeft = 0
+  const unmarkedPresent = !!data.settings.unmarkedAsPresent
 
   // "Start counting from today only": days before counting began are not part of the plan.
   const countFrom = ignorePast ? countFromOf(data, today) : null
@@ -265,23 +228,30 @@ export function projectSubjectMonth(
   while (d <= monthEnd) {
     const holiday = isHoliday(data, d) || (countFrom !== null && d < countFrom)
     if (!holiday) {
-      const slots = rawSlotsForDate(data, d).filter((sl) => ownerOf(data, d, sl) === subjectId)
+      const slots = slotsForDate(data, d).filter((sl) => ownerOf(data, d, sl) === subjectId)
       for (const slot of slots) {
         const status = markFor(data, d, slot.id)
         if (status === 'noclass' || status === 'cancelled') {
           // Excluded from held & classes in month
           continue
         }
+        // "Counting from today only": past classes nobody marked don't exist (same as the subject card)
+        if (status === null && d < today && ignorePast && !unmarkedPresent) continue
         classesInMonth += 1
-        if (status === 'present' || status === 'converted') presentInMonth += 1
+        if (status === null) {
+          if (d < today) unmarkedPast += 1
+          else classesLeft += 1
+        } else if (status === 'present' || status === 'converted') presentInMonth += 1
         else if (status === 'absent') absentInMonth += 1
       }
     }
     d = addDays(d, 1)
   }
 
-  // R: Classes left in the month
-  const classesLeft = Math.max(0, classesInMonth - presentInMonth - absentInMonth)
+  // Past unmarked classes at the assumed %. Rounded together with the earlier
+  // months' ones, so the plan and the subject card always agree.
+  const assumed = (n: number) => Math.round((data.settings.assumedPastAttendance / 100) * n)
+  const unmarkedAttended = unmarkedPresent ? unmarkedPast : assumed(priorUnmarked + unmarkedPast) - assumed(priorUnmarked)
 
   // 3. Section J Attendance Formulas
   if (classesInMonth === 0 && priorHeld === 0) {
@@ -297,6 +267,8 @@ export function projectSubjectMonth(
       classesInMonth: 0,
       presentInMonth: 0,
       absentInMonth: 0,
+      unmarkedPast: 0,
+      unmarkedAttended: 0,
       classesLeft: 0,
       neededTotal: 0,
       mustAttend: 0,
@@ -314,8 +286,8 @@ export function projectSubjectMonth(
   const neededTotal = Math.ceil((threshold * totalHeldAtMonthEnd) / 100)
 
   // Must attend N: max(0, needed - (A + p))
-  const alreadyAttended = priorAttended + presentInMonth
-  const mustAttend = Math.max(0, neededTotal - alreadyAttended)
+  const alreadyAttended = priorAttended + presentInMonth + unmarkedAttended
+  let mustAttend = Math.max(0, neededTotal - alreadyAttended)
 
   // Can skip: R - N
   const canSkip = classesLeft - mustAttend
@@ -325,7 +297,14 @@ export function projectSubjectMonth(
   let status: SubjectMonthPlan['status'] = 'safe'
   let verdict = ''
 
-  if (mustAttend > classesLeft) {
+  if (classesLeft === 0) {
+    // Month finished (or its last class is over): nothing left to attend or skip.
+    const pct = (alreadyAttended / totalHeldAtMonthEnd) * 100
+    mustAttend = 0
+    endPercent = Math.round(pct * 10) / 10
+    status = pct >= threshold ? 'safe' : 'below'
+    verdict = isFinished ? `Finished at ${endPercent.toFixed(1)}%` : `No classes left this month. You’re at ${endPercent.toFixed(1)}%`
+  } else if (mustAttend > classesLeft) {
     // Out of reach: even attending all R classes is not enough
     outOfReach = true
     const maxAttainable = alreadyAttended + classesLeft
@@ -353,6 +332,8 @@ export function projectSubjectMonth(
     classesInMonth,
     presentInMonth,
     absentInMonth,
+    unmarkedPast,
+    unmarkedAttended,
     classesLeft,
     neededTotal,
     mustAttend,

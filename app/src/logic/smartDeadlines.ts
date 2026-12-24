@@ -7,6 +7,7 @@
 // costs one request of the free tier, not 25.
 
 import type { AppSettings, DateStr } from '../data/model'
+import { addDays } from './dates'
 import { extractDeadlines, type ExtractedDeadline, type SubjectRef } from './deadlines'
 import { hasGeminiKey, readTextAsJson } from './gemini'
 import { extractHolidays, type ExtractedHoliday } from './holidays'
@@ -102,8 +103,17 @@ Rules:
 interface RawItem { title?: string; dueDate?: string; yearPrinted?: boolean; subject?: string; sourceLine?: string; urls?: string[]; category?: string }
 const CATS = ['exam', 'submission', 'form', 'event', 'other'] as const
 
-/** Validate Gemini's items into the same shape the Standard reader returns. */
-export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[], today: DateStr): ExtractedDeadline[] {
+/** "The exam was held on 5 Nov", sent in December: a date without a year is the
+ *  one nearest the day the email was sent (at most ~6 months back, like the
+ *  Standard reader), not the next one coming up a year later. */
+function nearestYear(dueDate: DateStr, sent: DateStr): DateStr {
+  if (dueDate <= addDays(sent, 183) || dueDate.endsWith('-02-29')) return dueDate
+  return `${Number(dueDate.slice(0, 4)) - 1}${dueDate.slice(4)}` as DateStr
+}
+
+/** Validate Gemini's items into the same shape the Standard reader returns.
+ *  `sent`: the day the email was sent (emails only). */
+export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[], today: DateStr, sent?: DateStr): ExtractedDeadline[] {
   const out: ExtractedDeadline[] = []
   const seen = new Set<string>()
   for (const it of items ?? []) {
@@ -112,7 +122,8 @@ export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[]
     if (!title || !m) continue
     const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
     if (d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) continue // not a real date
-    const dueDate = `${m[1]}-${m[2]}-${m[3]}` as DateStr
+    const written = `${m[1]}-${m[2]}-${m[3]}` as DateStr
+    const dueDate = sent && it.yearPrinted === false ? nearestYear(written, sent) : written
     const key = `${title.toLowerCase()}|${dueDate}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -124,7 +135,7 @@ export function toExtracted(items: RawItem[] | undefined, subjects: SubjectRef[]
       dueDate,
       subjectHint: subj?.shortName,
       // same meaning as the Standard reader: year not written AND it landed in a later year ("next year?")
-      tentative: it.yearPrinted === false && m[1] > today.slice(0, 4),
+      tentative: it.yearPrinted === false && dueDate.slice(0, 4) > today.slice(0, 4),
       sourceLine: (it.sourceLine ?? title).trim().slice(0, 300),
       ...(urls.length ? { urls } : {}),
       category: (CATS as readonly string[]).includes(it.category ?? '') ? (it.category as (typeof CATS)[number]) : categorize(title, it.sourceLine),
@@ -173,14 +184,16 @@ export async function readDeadlines(
   return { items: extractDeadlines(text, today, subjects), holidays: extractHolidays(text, today), reader: 'standard' }
 }
 
-/** Read many emails at once. Smart sends them all in one request. */
+/** Read many emails at once. Smart sends them all in one request. Dates
+ *  without a year are worked out from the day each email was sent (`date`). */
 export async function readDeadlinesFromMessages(
-  messages: { id: string; text: string }[],
+  messages: { id: string; text: string; date?: DateStr }[],
   today: DateStr,
   subjects: SubjectRef[],
   reader: DeadlineReader,
 ): Promise<{ byId: Map<string, ExtractedDeadline[]>; reader: DeadlineReader; fallbackReason?: string }> {
-  const standard = () => new Map(messages.map((m) => [m.id, extractDeadlines(m.text, today, subjects)]))
+  const standard = () => new Map(messages.map((m) => [m.id, extractDeadlines(m.text, m.date ?? today, subjects)]))
+  const sentOn = new Map(messages.map((m) => [m.id, m.date]))
   if (reader !== 'smart' || messages.length === 0) return { byId: standard(), reader: 'standard' }
   try {
     // keep the batch a sensible size: each email trimmed, whole batch capped
@@ -192,12 +205,12 @@ export async function readDeadlinesFromMessages(
       if (budget - body.length < 0) break
       budget -= body.length
       sent.add(m.id)
-      blocks.push(`=== EMAIL id=${m.id} ===\n${body}`)
+      blocks.push(`=== EMAIL id=${m.id}${m.date ? ` sent=${m.date}` : ''} ===\n${body}`)
     }
     const ans = await readTextAsJson<{ emails?: { id?: string; deadlines?: RawItem[] }[] }>({
       text: blocks.join('\n\n'),
       prompt: `${instructions(today, subjects)}
-There are several emails below, each starting with "=== EMAIL id=… ===". Return the deadlines per email id; emails with none can be left out.`,
+There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-MM-DD ===". For emails, work out "tomorrow", "next Monday" and dates without a year from the day that email was SENT, not from today; a date the email speaks of as already over stays in the past. Return the deadlines per email id; emails with none can be left out.`,
       schema: {
         type: 'object',
         properties: {
@@ -215,10 +228,10 @@ There are several emails below, each starting with "=== EMAIL id=… ===". Retur
     })
     // emails that didn't fit in the batch are still read — by the Standard reader
     const byId = new Map<string, ExtractedDeadline[]>(
-      messages.map((m) => [m.id, sent.has(m.id) ? [] : extractDeadlines(m.text, today, subjects)]),
+      messages.map((m) => [m.id, sent.has(m.id) ? [] : extractDeadlines(m.text, m.date ?? today, subjects)]),
     )
     for (const e of ans.emails ?? []) {
-      if (e.id && sent.has(e.id)) byId.set(e.id, toExtracted(e.deadlines, subjects, today))
+      if (e.id && sent.has(e.id)) byId.set(e.id, toExtracted(e.deadlines, subjects, today, sentOn.get(e.id)))
     }
     return { byId, reader: 'smart' }
   } catch (err) {

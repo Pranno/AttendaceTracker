@@ -4,11 +4,12 @@
 // Everything is tentative until the user confirms in the preview UI.
 
 import type { DateStr } from '../data/model'
+import { namedDates, stripNamedDates } from './dateText'
 import { HOLIDAY_RE } from './holidays'
 import type { DeadlineCategory } from './deadlineCategory'
 
 /** Words that make a line a real task even if it also mentions a holiday. */
-const TASK_RE = /\b(submit|submission|assignment|exam|test|quiz|viva|registration|register|form|fee|payment|apply|upload|report|project|presentation)\b/i
+export const TASK_RE = /\b(submit|submission|assignment|exam|test|quiz|viva|registration|register|form|fee|payment|apply|upload|report|project|presentation)\b/i
 
 export interface ExtractedDeadline {
   title: string
@@ -32,11 +33,6 @@ export interface SubjectRef {
   fullName?: string
   nicknames?: string[]
 }
-
-const MONTHS = [
-  'jan', 'feb', 'mar', 'apr', 'may', 'jun',
-  'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
-]
 
 function pad(n: number): string {
   return String(n).padStart(2, '0')
@@ -68,10 +64,8 @@ function parseDayMonth(s: string): { m: number; d: number; y?: number } | null {
     // mm/dd fallback — slash only; "10.30" style dotted pairs are times
     if (mm[2] === '/' && m >= 1 && m <= 31 && d >= 1 && d <= 12) return { m: d, d: m, y }
   }
-  let mm: RegExpMatchArray | null
-
   // Hyphenated ONLY with a year (M5/C12): 9-11-2026 or 09-11-26
-  let mmHyphen = s.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{2,4})\b/)
+  const mmHyphen = s.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{2,4})\b/)
   if (mmHyphen) {
     const d = Number(mmHyphen[1])
     const m = Number(mmHyphen[2])
@@ -82,22 +76,9 @@ function parseDayMonth(s: string): { m: number; d: number; y?: number } | null {
     return null
   }
 
-  // "5 Jan" / "5th Jan" / "Jan 5"
-  mm = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*(?:\s+(\d{4}))?\b/i)
-  if (mm) {
-    const mi = MONTHS.indexOf(mm[2].toLowerCase().slice(0, 3))
-    const d = Number(mm[1])
-    const y = mm[3] ? Number(mm[3]) : undefined
-    if (mi >= 0 && d >= 1 && d <= 31) return { m: mi + 1, d, y }
-  }
-  mm = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(\d{4}))?\b/i)
-  if (mm) {
-    const mi = MONTHS.indexOf(mm[1].toLowerCase().slice(0, 3))
-    const d = Number(mm[2])
-    const y = mm[3] ? Number(mm[3]) : undefined
-    if (mi >= 0 && d >= 1 && d <= 31) return { m: mi + 1, d, y }
-  }
-  return null
+  // "5 Jan", "5th of January", "5-Jan-2027", "Jan 5, 2027" (see dateText.ts)
+  const named = namedDates(s)[0]
+  return named ? { m: named.m, d: named.d, y: named.y } : null
 }
 
 // A line is a deadline candidate when it mentions any kind of task with a
@@ -128,8 +109,7 @@ function cleanTitle(line: string, dueIdx: number): string {
   // remove the matched date span conservatively
   t = t.replace(/\b\d{1,2}\s*[/.]\s*\d{1,2}(?:[/.]\d{2,4})?\b/g, '')
   t = t.replace(/\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}\b/g, '')
-  t = t.replace(/\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*(?:\s+\d{4})?/gi, '')
-  t = t.replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2}(st|nd|rd|th)?(?:\s+\d{4})?/gi, '')
+  t = stripNamedDates(t)
   // keep the task type ("registration", "exam", "form"); drop only filler
   t = t.replace(FILLER, '')
   // strip filler words at boundaries per M7 ("at", "on", "before", "by")

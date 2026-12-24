@@ -4,6 +4,8 @@
 
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { AppSettings } from '../data/model'
+import { TASK_RE } from './deadlines'
+import { HOLIDAY_RE } from './holidays'
 import { AUTO_ADD_DEFAULT, EXCLUDE_PATTERN, collegeDomainOf, importantSubjectPattern } from './deadlineCategory'
 
 interface GmailAuthPlugin {
@@ -74,7 +76,7 @@ export async function nativeSigningInfo(): Promise<{ packageName: string; sha1: 
 }
 
 interface BackgroundPlugin {
-  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string; exclude: string }): Promise<void>
+  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string; exclude: string; holiday: string; task: string }): Promise<void>
   takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
   pendingCount(): Promise<{ count: number }>
@@ -88,7 +90,7 @@ export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<v
   const enabled = st.connected && settings.emailBackgroundCheck !== false
   const domain = settings.emailCollegeOnly !== false ? collegeDomainOf(st.email) ?? '' : ''
   const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
-  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain, exclude: EXCLUDE_PATTERN }).catch(() => {})
+  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}` }).catch(() => {})
 }
 
 /** Email ids the background check already sent a notification about (cleared once read). */

@@ -16,9 +16,9 @@ import Settings from './components/Settings'
 import Onboarding from './components/Onboarding'
 import { Capacitor } from '@capacitor/core'
 import { StatusBar, Style } from '@capacitor/status-bar'
-import { autoCheckEmail } from './logic/emailCheck'
+import { autoCheckEmail, emailApiOf } from './logic/emailCheck'
 import { syncBackgroundEmailCheck } from './logic/gmailNative'
-import { runCatchUpReminders, ensureNotifyPermission, eveningNudgeDue, fireEveningNudgeAsync, syncDailyNotifications } from './logic/reminders'
+import { runCatchUpReminders, ensureNotifyPermission, eveningNudgeDue, fireEveningNudgeAsync, removeOrphanReminders, syncDailyNotifications } from './logic/reminders'
 import { todayStr } from './logic/dates'
 
 /** D6/B11: on app open — wait for the user to finish the first-launch tour
@@ -28,12 +28,16 @@ import { todayStr } from './logic/dates'
  *  "mark attendance" nudge. */
 function ReminderRunner() {
   const { data } = useApp()
+  const latest = useRef(data)
+  latest.current = data
   const onboarded = data.settings.onboarded
   useEffect(() => {
     if (!onboarded) return // ask only after the wizard is dismissed
     let cancelled = false
     void (async () => {
       await ensureNotifyPermission()
+      if (cancelled) return
+      await removeOrphanReminders(() => latest.current)
       if (cancelled) return
       runCatchUpReminders(data)
       // Native: arm the two recurring daily notifications (9 PM nudge + next-day
@@ -150,7 +154,7 @@ function EmailAutoChecker() {
     const run = () => {
       const a = latest.current
       if (!a.data.settings.onboarded) return
-      void autoCheckEmail(a.data, { addSuggestions: a.addSuggestions, addDeadline: a.addDeadline, updateSuggestions: (patch) => a.setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (patch.has(x.id) ? { ...x, ...patch.get(x.id) } : x)) })) })
+      void autoCheckEmail(() => latest.current.data, emailApiOf(a))
       void syncBackgroundEmailCheck(a.data.settings)
     }
     run()

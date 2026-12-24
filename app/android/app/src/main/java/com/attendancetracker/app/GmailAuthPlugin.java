@@ -139,9 +139,12 @@ public class GmailAuthPlugin extends Plugin {
         String pattern = call.getString("pattern", "");
         String domain = call.getString("domain", "");
         String exclude = call.getString("exclude", "");
+        String holiday = call.getString("holiday", "");
+        String task = call.getString("task", "");
         android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
         prefs.edit().putString(GmailCheckWorker.KEY_PATTERN, pattern).putString(GmailCheckWorker.KEY_DOMAIN, domain == null ? "" : domain)
-            .putString(GmailCheckWorker.KEY_EXCLUDE, exclude == null ? "" : exclude).apply();
+            .putString(GmailCheckWorker.KEY_EXCLUDE, exclude == null ? "" : exclude)
+            .putString(GmailCheckWorker.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheckWorker.KEY_TASK, task == null ? "" : task).apply();
         if (prefs.getLong(GmailCheckWorker.KEY_SINCE, 0) == 0) prefs.edit().putLong(GmailCheckWorker.KEY_SINCE, System.currentTimeMillis()).apply();
         WorkManager wm = WorkManager.getInstance(getContext());
         if (enabled) {

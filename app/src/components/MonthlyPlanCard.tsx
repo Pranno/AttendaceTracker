@@ -49,6 +49,7 @@ export default function MonthlyPlanCard({
   const total = plan.classesInMonth
   const attendedPct = total > 0 ? (plan.presentInMonth / total) * 100 : 0
   const absentPct = total > 0 ? (plan.absentInMonth / total) * 100 : 0
+  const unmarkedPct = total > 0 ? (plan.unmarkedPast / total) * 100 : 0
   const remainingPct = total > 0 ? (plan.classesLeft / total) * 100 : 0
 
   return (
@@ -178,6 +179,16 @@ export default function MonthlyPlanCard({
                   title={`Absent: ${plan.absentInMonth}`}
                 />
               )}
+              {unmarkedPct > 0 && (
+                <div
+                  style={{
+                    width: `${unmarkedPct}%`,
+                    background: 'var(--limit)',
+                    transition: 'width 0.4s ease',
+                  }}
+                  title={`Not marked: ${plan.unmarkedPast}`}
+                />
+              )}
               {remainingPct > 0 && (
                 <div
                   style={{
@@ -202,6 +213,13 @@ export default function MonthlyPlanCard({
           >
             {plan.verdict}
           </div>
+          {plan.unmarkedPast > 0 && (
+            <div className="msg" style={{ fontSize: 12, marginTop: 4 }}>
+              {plan.unmarkedPast} past {plan.unmarkedPast === 1 ? 'class' : 'classes'} not marked —{' '}
+              {data.settings.unmarkedAsPresent ? 'counted as present' : `counted at ${data.settings.assumedPastAttendance}% attendance`}. Mark{' '}
+              {plan.unmarkedPast === 1 ? 'it' : 'them'} for exact numbers.
+            </div>
+          )}
         </>
       )}
 

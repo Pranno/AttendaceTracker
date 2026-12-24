@@ -37,3 +37,16 @@ describe('deadline categories (what may be auto-added from email)', () => {
     expect(re.test('Annual fest')).toBe(false)
   })
 })
+
+describe('background email check: which subjects are added', () => {
+  const all = new RegExp(importantSubjectPattern(['exam', 'submission', 'form', 'event']).replace('(?i)', ''), 'i')
+  for (const s of ['Feedback for guest session', 'Formal dress code', 'Testimonials wanted', 'College closed on 25 December', 'Christmas vacation'])
+    it(`not: ${s}`, () => expect(all.test(s)).toBe(false))
+  for (const s of ['Exam fees', 'Lab reports', 'Mid-sem timetable', 'Elective registration', 'Annual day', 'Assignments due'])
+    it(`yes: ${s}`, () => expect(all.test(s)).toBe(true))
+  it('an exam form is a form, not an exam', () => {
+    const exams = new RegExp(importantSubjectPattern(['exam']).replace('(?i)', ''), 'i')
+    expect(exams.test('Exam form last date')).toBe(false)
+    expect(exams.test('DBMS exam')).toBe(true)
+  })
+})

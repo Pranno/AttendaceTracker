@@ -69,6 +69,8 @@ interface AppApi {
   // ---- email suggestions (I-series) ----
   /** I3: append freshly parsed suggestions without duplicating message ids. */
   addSuggestions: (s: Suggestion[]) => void
+  /** Remember emails as dealt with, so they are never read for deadlines again. */
+  markEmailsRead: (messageIds: string[]) => void
   /** I4: accept a suggestion -> creates a real Deadline, marks it 'added'. */
   acceptSuggestion: (id: string) => void
   dismissSuggestion: (id: string) => void
@@ -90,6 +92,14 @@ interface AppApi {
   deleteArchived: (id: string) => void
   /** Put an archived snapshot back as the active data (and remove it from the archive). */
   restoreArchive: (id: string) => boolean
+}
+
+/** Add to the list of emails already dealt with (a check only ever looks at
+ *  the newest few dozen, so the last 1000 are plenty). */
+function withReadEmails(before: string[] | undefined, ids: (string | undefined)[]): string[] {
+  const all = new Set(before ?? [])
+  for (const id of ids) if (id) all.add(id)
+  return [...all].slice(-1000)
 }
 
 const Ctx = createContext<AppApi | null>(null)
@@ -120,7 +130,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // after setRaw() returned and the reminder was never scheduled.
     const addDeadlineImpl: AppApi['addDeadline'] = (dl, id) => {
       const item: Deadline = { reminderDates: [], tentative: false, ...dl, id: id ?? newId('dl'), done: false }
-      setRaw((d) => ({ ...d, deadlines: [...d.deadlines, item] }))
+      // same id twice = the same email read by two checks → keep one
+      setRaw((d) => (d.deadlines.some((x) => x.id === item.id) ? d : { ...d, deadlines: [...d.deadlines, item] }))
       void scheduleDeadlineNotification(item, data.settings.reminderLeadDays, data.settings.notificationTime)
     }
 
@@ -388,7 +399,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       addSuggestions(s) {
         if (s.length === 0) return
-        setRaw((d) => ({ ...d, suggestions: [...d.suggestions, ...s] }))
+        setRaw((d) => {
+          const have = new Set(d.suggestions.map((x) => x.id))
+          const fresh = s.filter((x) => !have.has(x.id))
+          return fresh.length ? { ...d, suggestions: [...d.suggestions, ...fresh] } : d
+        })
+      },
+
+      markEmailsRead(messageIds) {
+        if (messageIds.length === 0) return
+        setRaw((d) => ({ ...d, readEmailIds: withReadEmails(d.readEmailIds, messageIds) }))
       },
 
       acceptSuggestion(id) {
@@ -418,7 +438,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       clearSeenSuggestions() {
-        setRaw((d) => ({ ...d, suggestions: d.suggestions.filter((x) => x.status === 'new') }))
+        // The emails stay remembered: forgetting them made the next check read
+        // them again, and dismissed or deleted deadlines came back.
+        setRaw((d) => ({
+          ...d,
+          suggestions: d.suggestions.filter((x) => x.status === 'new'),
+          readEmailIds: withReadEmails(d.readEmailIds, d.suggestions.filter((x) => x.status !== 'new').map((x) => x.messageId)),
+        }))
       },
 
       // ---- E11: CGPA planner semesters ----
@@ -515,7 +541,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resetAll() {
         clearData()
         void clearFileBlobs().catch(() => {})
-        setRaw(loadData())
+        const empty = loadData()
+        setRaw(empty)
+        void resyncAllNotifications(empty) // its reminders must not keep firing
       },
 
       // ---- Stretch #4: multi-semester archive ----
@@ -539,7 +567,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         saveArchive(entry)
         // Fresh start: keep nothing from the finished semester.
         clearData()
-        setRaw(loadData())
+        // …except which emails were dealt with, or the old semester's
+        // deadlines would be read from Gmail again.
+        const next: AppData = {
+          ...loadData(),
+          readEmailIds: withReadEmails(data.readEmailIds, data.suggestions.map((x) => x.messageId)),
+        }
+        setRaw(next)
+        void resyncAllNotifications(next) // the archived deadlines' reminders go too
         return entry
       },
 
@@ -574,7 +609,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         deleteArchive(id)
         // Older snapshots lack fields added since — fill in defaults.
-        setRaw(normalizeData(arch.data))
+        const restored = normalizeData(arch.data)
+        setRaw(restored)
+        void resyncAllNotifications(restored)
         return true
       },
     }

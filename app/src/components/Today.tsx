@@ -13,7 +13,7 @@ import { ClipboardPaste, Moon, SunMedium, BookOpenCheck } from 'lucide-react'
 import { useApp } from '../data/store'
 import type { DateStr, MarkStatus } from '../data/model'
 import { newId } from '../data/model'
-import { buildReport, freshData, slotsForDate, isHoliday, markFor, conversionFor } from '../logic/attendance'
+import { buildReport, freshData, isAfterSemester, slotsForDate, isHoliday, markFor, conversionFor } from '../logic/attendance'
 import { addDays, diffDays, formatShort, todayStr, weekdayName, weekdayOf } from '../logic/dates'
 import { PercentRing, SectionTitle, StatusPill } from './ui/parts'
 import { subjectPalette, subjectTileStyle } from '../theme/tokens'
@@ -95,6 +95,8 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
   const heroLine =
     overallTone === 'nodata'
       ? 'Add your timetable to start tracking.'
+      : isAfterSemester(data, today)
+        ? `Semester finished on ${formatShort(data.settings.semesterEnd!)}.`
       : overallTone === 'safe'
         ? `You're safe! You can skip ${totalCanSkip} more ${totalCanSkip === 1 ? 'class' : 'classes'}`
         : overallTone === 'limit'
@@ -357,7 +359,17 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
         </div>
       )}
       {!holiday && shownSlots.length === 0 && (
-        <div className="card empty-card">No classes on {formatShort(viewDate)}. Enjoy!</div>
+        isAfterSemester(data, viewDate) ? (
+          <div className="card empty-card">
+            🎓 <b>Semester finished on {formatShort(data.settings.semesterEnd!)}.</b>{' '}
+            <span className="msg">Classes after that day aren’t counted.</span>
+            <div style={{ marginTop: 8 }}>
+              <button className="link-btn" onClick={() => go('settings')}>Change the end date, or archive the semester</button>
+            </div>
+          </div>
+        ) : (
+          <div className="card empty-card">No classes on {formatShort(viewDate)}. Enjoy!</div>
+        )
       )}
 
       {!holiday &&

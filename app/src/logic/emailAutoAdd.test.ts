@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { shouldAutoAdd } from './emailCheck'
 import type { Suggestion } from '../data/model'
 
 const base = { id: 's1', title: 'End sem exam form', date: '2026-12-01', status: 'new', category: 'form', from: 'Exam Cell <exam@vupune.ac.in>' } as unknown as Suggestion
+beforeAll(() => { vi.useFakeTimers({ now: new Date('2026-11-20T10:00:00'), toFake: ['Date'] }) })
+afterAll(() => { vi.useRealTimers() })
 const settings = {} as never
 
 describe('email auto-add', () => {

@@ -222,12 +222,43 @@ export async function cancelDeadlineNotification(deadlineId: string): Promise<vo
   }
 }
 
-/** Re-sync every active deadline with the OS scheduler after settings change
- *  (lead days or time edited in Settings → all reminders re-armed), then
- *  re-arm the two recurring daily notifications. */
+/** Ids of every notification waiting in the OS scheduler. */
+async function pendingIds(): Promise<number[]> {
+  try {
+    return (await LocalNotifications.getPending()).notifications.map((n) => n.id)
+  } catch {
+    return []
+  }
+}
+
+async function cancelIds(ids: number[]): Promise<void> {
+  if (ids.length === 0) return
+  try {
+    await LocalNotifications.cancel({ notifications: ids.map((id) => ({ id })) })
+  } catch {
+    /* nothing to cancel */
+  }
+}
+
+/** Remove reminders whose deadline no longer exists (older versions left them
+ *  behind when a semester was archived or the data deleted). Takes a getter:
+ *  a deadline added while we wait for the OS must not lose its reminder. */
+export async function removeOrphanReminders(getData: () => AppData): Promise<void> {
+  if (!isNative()) return
+  const pending = await pendingIds()
+  const known = new Set(allDailyIds())
+  for (const dl of getData().deadlines) if (!dl.done) for (const stage of [0, 1, 2]) known.add(notifIdFor(dl.id, stage))
+  // 999_300… are "right now" notices about to be shown
+  await cancelIds(pending.filter((id) => !known.has(id) && !(id >= 999_300 && id < 999_400)))
+}
+
+/** Make the OS scheduler match `data` exactly: everything scheduled is
+ *  cancelled first — also reminders of deadlines that are not in `data` any
+ *  more (semester archived, data deleted, backup restored) — then every active
+ *  deadline and the daily notifications are armed again. */
 export async function resyncAllNotifications(data: AppData): Promise<void> {
   if (!isNative()) return
-  for (const dl of data.deadlines) await cancelDeadlineNotification(dl.id)
+  await cancelIds(await pendingIds())
   for (const dl of data.deadlines) {
     if (!dl.done) await scheduleDeadlineNotification(dl, data.settings.reminderLeadDays, data.settings.notificationTime)
   }

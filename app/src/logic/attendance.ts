@@ -27,10 +27,18 @@ export function effectiveSubjectId(data: AppData, date: DateStr, slot: Slot): st
   return conv ? conv.subjectId : slot.subjectId
 }
 
+/** The semester (its end date in Settings) is over on this date. */
+export function isAfterSemester(data: AppData, date: DateStr): boolean {
+  return !!data.settings.semesterEnd && date > data.settings.semesterEnd
+}
+
 /** Slots that were scheduled on a given date, honouring validFrom/validUntil (A8),
- *  Sunday off unless enabled (A13), and the user's batch selection (batch rule:
+ *  the semester end (no classes after it), Sunday off unless enabled (A13), and the user's batch selection (batch rule:
  *  untagged slots are whole-class; other batches of the division are hidden). */
 export function slotsForDate(data: AppData, date: DateStr): Slot[] {
+  // The weekly timetable used to go on forever: after the last day of college
+  // classes kept being counted as held and "tomorrow's classes" kept coming.
+  if (isAfterSemester(data, date)) return []
   const wd = weekdayOf(date)
   if (wd === 7 && !data.settings.sundayClasses) return []
   return mergeLabPairs(

@@ -2,6 +2,17 @@
 
 Chronological log of what has been built. Newest first. See [REQUIREMENTS.md](REQUIREMENTS.md) for the feature matrix and current gaps.
 
+## 2026-12-24 — v1.8: semester end, monthly plan and email fixes
+- **Semester end**: no classes are scheduled, counted or announced after the semester end date; Today says the semester is finished.
+- **Monthly plan**: past classes nobody marked are no longer "left" — they count like on the subject card (assumed %, or present); finished months show the percentage they ended on; a two-period lab marked once is one class.
+- **Reminders**: archiving, deleting all data or restoring cancels the old deadlines' reminders; ones left behind by older versions are cleaned up at start.
+- **Email**: dates that are over are ignored (a missing year is worked out from the day the email was sent); emails the background check added from are read in full by the app, so every date gets in; deleted / dismissed / undone deadlines stay away after "Clear history"; only one check runs at a time.
+- **Background check**: reads line by line with the app's own word lists ("Feedback" is not a fee, holiday notices are not deadlines); date reading moved to `EmailDates.java` with unit tests.
+- **Dates**: `6-Jan-2027`, `6th of January`, `January 6, 2027`; "10 marks" is no longer 10 March (`dateText.ts`).
+
+## 2026-11 — v1.6 → v1.7: automatic email deadlines
+- Important deadlines from email are added automatically (hourly, also with the app closed), with notifications, review reasons and undo.
+
 ## 2026-11 — v1.2 → v1.5: bug sweep, Locker, Smart import, Gmail on Android
 - **Bug sweep**: timetable grid parser rewritten around label-centred period boxes (Div A read exactly; afternoon times in 24 h; no cross-period duplicates; staggered lunch cells; continuation pages); attendance fixes (today's unmarked classes no longer count as missed, "start counting from today" anchored to its start date, edited classes no longer doubled, imported classes start at the semester start, re-imports don't duplicate); reminders (one-shot daily notifications instead of Android's broken repeat, evening nudge only when needed); store/deadline/date-parsing fixes; old saved data repaired on load.
 - **Locker** tab (replaced Study): per-subject notes, files (in-app PDF/image viewer, open with / share) and course links.

@@ -4,6 +4,13 @@
 // submissions, official forms, college events — optionally only from the
 // college's own mail domain) are ADDED straight away; everything else is
 // kept as a suggestion to add by hand. A notification says what happened.
+//
+// Rules that keep the list clean:
+//  • only one check runs at a time (two at once added everything twice)
+//  • dates that are already over are ignored
+//  • an email is dealt with once: deleting, dismissing or undoing sticks
+//  • an email the background check added is still read in full here, because
+//    the background check only takes its first date
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
 import { backgroundNotifiedIds, backgroundPendingCount, takeBackgroundAdded } from './gmailNative'
@@ -11,7 +18,7 @@ import { categorize } from './deadlineCategory'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
 import { notifyNow } from './reminders'
 import { deadlineReaderOf } from './smartDeadlines'
-import { formatShort } from './dates'
+import { formatShort, todayStr } from './dates'
 import { AUTO_ADD_DEFAULT, collegeDomainOf, fromCollege } from './deadlineCategory'
 
 const LAST_CHECK = 'at.gmail.lastAutoCheck.v1'
@@ -22,7 +29,31 @@ export interface EmailApi {
   addDeadline: (d: Omit<Deadline, 'id' | 'reminderDates' | 'done' | 'tentative'> & { tentative?: boolean }, id?: string) => void
   /** change suggestions already saved (used to auto-add ones found by an older fetch) */
   updateSuggestions?: (patch: Map<string, Partial<Suggestion>>) => void
+  dropSuggestions?: (ids: string[]) => void
+  deleteDeadline?: (id: string) => void
+  markEmailsRead?: (messageIds: string[]) => void
 }
+
+/** The parts of the app store the email check needs. */
+export function emailApiOf(
+  app: Required<Pick<EmailApi, 'addSuggestions' | 'addDeadline' | 'deleteDeadline' | 'markEmailsRead'>> & {
+    setData: (updater: (d: AppData) => AppData) => void
+  },
+): EmailApi {
+  return {
+    addSuggestions: app.addSuggestions,
+    addDeadline: app.addDeadline,
+    deleteDeadline: app.deleteDeadline,
+    markEmailsRead: app.markEmailsRead,
+    updateSuggestions: (patch) =>
+      app.setData((d) => ({ ...d, suggestions: d.suggestions.map((x) => (patch.has(x.id) ? { ...x, ...patch.get(x.id) } : x)) })),
+    dropSuggestions: (ids) => app.setData((d) => ({ ...d, suggestions: d.suggestions.filter((x) => !ids.includes(x.id)) })),
+  }
+}
+
+/** The app's data, or a way to get the newest data when the check really starts. */
+type DataSource = AppData | (() => AppData)
+const read = (src: DataSource): AppData => (typeof src === 'function' ? src() : src)
 
 const NOTIFIED = 'at.gmail.notified.v1'
 function loadNotified(): Set<string> {
@@ -58,7 +89,9 @@ export function describeFinds(list: Suggestion[]): string {
 /** Why an email deadline was NOT added by itself (shown next to it). */
 export function whyNotAutoAdded(s: Suggestion, settings: AppData['settings'], collegeDomain: string | null): string | null {
   if (settings.emailAutoAdd === false) return 'auto-add is off'
+  if (s.undone) return 'you undid it'
   if (!s.date) return 'no date found'
+  if (s.date < todayStr()) return 'the date is already over'
   const cats = settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
   if (!cats.includes(s.category ?? 'other')) return s.category && s.category !== 'other' ? `${s.category} isn’t ticked in Settings` : 'not an exam, submission, form or college event'
   if (settings.emailCollegeOnly !== false && s.from && !fromCollege(s.from, collegeDomain)) return `sent from outside your college (${/@([^>\s]+)/.exec(s.from)?.[1] ?? s.from})`
@@ -84,7 +117,8 @@ function saveStatus(st: AutoStatus) {
 
 /** Should this email suggestion go straight into the deadlines? */
 export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], collegeDomain: string | null): boolean {
-  if (settings.emailAutoAdd === false || !s.date) return false
+  if (settings.emailAutoAdd === false || !s.date || s.undone) return false
+  if (s.date < todayStr()) return false // "the exam was held on…" is not a deadline
   const cats = settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
   if (!cats.includes(s.category ?? 'other')) return false
   // sender unknown (found by an older version) → can't tell, don't block
@@ -98,7 +132,7 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
   const items = await takeBackgroundAdded()
   if (!items.length) return data
   const keys = new Set(data.deadlines.map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
-  const seen = new Set(data.suggestions.map((s) => s.messageId).filter(Boolean))
+  const seen = new Set([...data.suggestions.map((s) => s.messageId), ...(data.readEmailIds ?? [])].filter(Boolean))
   const sugs: Suggestion[] = []
   const deadlines = [...data.deadlines]
   for (const it of items) {
@@ -130,18 +164,74 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
   return { ...data, suggestions: [...data.suggestions, ...sugs], deadlines }
 }
 
-export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts: { notify?: boolean } = {}): Promise<EmailCheckResult> {
-  data = await importBackgroundAdds(data, api)
-  const msgs = await fetchInbox(25)
-  // only emails not seen before are read (saves the Smart reader's free limit)
-  const seenIds = new Set(data.suggestions.map((s) => s.messageId).filter(Boolean))
-  const unseen = msgs.filter((m) => !seenIds.has(m.id))
-  const { parsed, reader, fallbackReason } = await parseMessagesWith(unseen, data.subjects, deadlineReaderOf(data.settings))
-  const fresh = toSuggestions(parsed, data.suggestions, data.subjects)
+/** Added by the background check, so only its first date is known so far. */
+const isBackgroundAdd = (s: Suggestion) => s.id.endsWith('_bg') && !!s.messageId
 
+/** The check that is running right now, if any. */
+let running: Promise<EmailCheckResult | null> | null = null
+
+async function exclusive<T extends EmailCheckResult | null>(job: () => Promise<T>): Promise<T> {
+  const p = job()
+  running = p
+  try {
+    return await p
+  } finally {
+    if (running === p) running = null
+  }
+}
+
+/** Check Gmail now. While another check is running its result is shared
+ *  instead of reading (and adding) the same emails a second time. */
+export async function checkEmailForDeadlines(src: DataSource, api: EmailApi, opts: { notify?: boolean } = {}): Promise<EmailCheckResult> {
+  while (running) {
+    const r = await running.catch(() => null)
+    if (r) return r
+  }
+  return exclusive(() => runCheck(read(src), api, opts))
+}
+
+async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }): Promise<EmailCheckResult> {
+  data = await importBackgroundAdds(data, api)
+  const today = todayStr()
+  const readIds = new Set(data.readEmailIds ?? [])
+  // emails the background check added a deadline from: read them in full once
+  const half = new Map(data.suggestions.filter((s) => isBackgroundAdd(s) && !readIds.has(s.messageId!)).map((s) => [s.messageId!, s]))
+  const msgs = await fetchInbox(25, undefined, [...half.keys()].slice(-20))
+  // only emails not seen before are read (saves the Smart reader's free limit)
+  const seenIds = new Set([...data.suggestions.map((s) => s.messageId), ...readIds].filter(Boolean))
+  const unseen = msgs.filter((m) => half.has(m.id) || !seenIds.has(m.id))
+  const { parsed, reader, fallbackReason } = await parseMessagesWith(unseen, data.subjects, deadlineReaderOf(data.settings))
   const domain = collegeDomainOf(await connectedEmail().catch(() => null))
+
+  // Dates that are already over are nothing to act on.
+  const current = parsed
+    .map((p) => ({ ...p, items: p.items.filter((i) => i.dueDate >= today) }))
+    .filter((p) => p.items.length > 0)
+  let fresh = toSuggestions(current, data.suggestions.filter((s) => !half.has(s.messageId ?? '')), data.subjects)
+
+  // Settle what the background check added against the full reading.
+  const gone = new Set<string>() // deadline ids removed here
+  for (const [messageId, bg] of half) {
+    const p = parsed.find((x) => x.message.id === messageId)
+    if (!p) continue
+    const dl = data.deadlines.find((d) => d.id === bg.autoDeadlineId)
+    const untouched = !!dl && !dl.done && dl.title === bg.title && dl.dueDate === bg.date
+    const mine = fresh.filter((s) => s.messageId === messageId)
+    // older versions turned "was held on 5 Nov" into 5 Nov of NEXT year
+    const wasPast = mine.length === 0 && p.items.some((i) => i.dueDate.slice(5) === bg.date?.slice(5))
+    if (untouched && (wasPast || mine.some((s) => shouldAutoAdd(s, data.settings, domain)))) {
+      // replace the rough one by the properly read ones (right title, subject, every date)
+      gone.add(dl.id)
+      api.deleteDeadline?.(dl.id)
+      api.dropSuggestions?.([bg.id])
+    } else {
+      // edited, ticked off, deleted or undone by the user: leave that one alone, only take the other dates
+      fresh = fresh.filter((s) => s.messageId !== messageId || s.date !== bg.date)
+    }
+  }
+
   const autoAdded: Suggestion[] = []
-  const takenKeys = new Set(data.deadlines.map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
+  const takenKeys = new Set(data.deadlines.filter((d) => !gone.has(d.id)).map((d) => `${d.dueDate}|${d.title.trim().toLowerCase()}`))
   const tryAdd = (s: Suggestion): Suggestion => {
     if (!shouldAutoAdd(s, data.settings, domain)) return s
     const key = `${s.date}|${s.title.trim().toLowerCase()}`
@@ -155,6 +245,10 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
   }
   const final = fresh.map(tryAdd)
   api.addSuggestions(final)
+  // Dealt with: every email a date was found in, and — when Smart read them —
+  // the ones without any (asking Gemini about them every hour used up its free limit).
+  const found = new Set(parsed.map((p) => p.message.id))
+  api.markEmailsRead?.(unseen.filter((m) => found.has(m.id) || reader === 'smart').map((m) => m.id))
 
   // suggestions an earlier fetch left waiting that now qualify
   if (api.updateSuggestions) {
@@ -208,26 +302,27 @@ export async function checkEmailForDeadlines(data: AppData, api: EmailApi, opts:
 /** App start / back to the front: check Gmail if connected and not checked in
  *  the last hour — or straight away when the background check found new
  *  college email (so tapping its notification really adds the deadlines). */
-export async function autoCheckEmail(data: AppData, api: EmailApi): Promise<void> {
+export async function autoCheckEmail(src: DataSource, api: EmailApi): Promise<void> {
   if (running || !hasGmailSetup()) return
-  running = true
-  try {
-    if (!(await isConnected())) return
-    // deadlines the hourly background check added while the app was closed
-    data = await importBackgroundAdds(data, api)
-    let last = 0
+  await exclusive(async () => {
     try {
-      last = Number(localStorage.getItem(LAST_CHECK) ?? 0)
-    } catch {
-      /* ignore */
+      if (!(await isConnected())) return null
+      // deadlines the hourly background check added while the app was closed
+      const before = read(src)
+      const data = await importBackgroundAdds(before, api)
+      let last = 0
+      try {
+        last = Number(localStorage.getItem(LAST_CHECK) ?? 0)
+      } catch {
+        /* ignore */
+      }
+      const pending = await backgroundPendingCount()
+      // something came in from the background check → read those emails in full now
+      if (data === before && pending === 0 && Date.now() - last < AUTO_CHECK_EVERY_MS) return null
+      return await runCheck(data, api, { notify: true })
+    } catch (e) {
+      saveStatus({ at: Date.now(), ok: false, text: e instanceof Error ? e.message : 'could not reach Gmail' })
+      return null
     }
-    const pending = await backgroundPendingCount()
-    if (pending === 0 && Date.now() - last < AUTO_CHECK_EVERY_MS) return
-    await checkEmailForDeadlines(data, api, { notify: true })
-  } catch (e) {
-    saveStatus({ at: Date.now(), ok: false, text: e instanceof Error ? e.message : 'could not reach Gmail' })
-  } finally {
-    running = false
-  }
+  })
 }
-let running = false
