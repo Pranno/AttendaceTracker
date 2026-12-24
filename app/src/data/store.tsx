@@ -11,7 +11,7 @@ import { moveMarks } from '../logic/newTimetable'
 import { timetableStartOf } from '../logic/timetableStart'
 import { loadData, normalizeData, saveData, clearData, saveArchive, listArchives, deleteArchive, loadArchive } from '../data/storage'
 import type { ArchivedSemester } from '../data/storage'
-import { markFor, buildReport, freshData } from '../logic/attendance'
+import { buildReport, freshData } from '../logic/attendance'
 import { addDays, todayStr } from '../logic/dates'
 import { cancelDeadlineNotification, syncDailyNotifications, syncDeadlineReminders } from '../logic/reminders'
 
@@ -80,13 +80,10 @@ interface AppApi {
   acceptSuggestion: (id: string) => void
   dismissSuggestion: (id: string) => void
   clearSeenSuggestions: () => void
-  // ---- study units & topics (E-series) ----
-  // ---- marks & scores (E5) ----
   // ---- E11: CGPA planner semesters ----
   addSemester: (sem?: Partial<CgpaSemester>) => CgpaSemester
   updateSemester: (id: string, patch: Partial<CgpaSemester>) => void
   deleteSemester: (id: string) => void
-  // ---- focus sessions (E9 timer log) ----
   // ---- settings ----
   updateSettings: (patch: Partial<AppData['settings']>) => void
   resetAll: () => void
@@ -624,7 +621,3 @@ export function useApp(): AppApi {
   return ctx
 }
 
-/** Convenience: current mark of a slot on a date. */
-export function getMark(data: AppData, date: DateStr, slotId: string): MarkStatus | null {
-  return markFor(data, date, slotId)
-}

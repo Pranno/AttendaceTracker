@@ -58,24 +58,9 @@ export function monthKey(dateStr: DateStr): string {
   return dateStr.slice(0, 7) // YYYY-MM
 }
 
-/** First day of the month after the given date's month. J2 plan start. */
-export function nextMonthFirstDay(dateStr: DateStr): DateStr {
-  const d = toDate(dateStr)
-  return fromDate(new Date(d.getFullYear(), d.getMonth() + 1, 1))
-}
-
 /** Number of days in a given YYYY-MM month. */
 export function daysInMonth(key: string): number {
   const [y, m] = key.split('-').map(Number)
   return new Date(y, m, 0).getDate()
 }
 
-/** Friendly "in N days" / "N days ago" / "today" line. */
-export function relativeDay(target: DateStr, from: DateStr): string {
-  const n = diffDays(from, target)
-  if (n === 0) return 'today'
-  if (n === 1) return 'tomorrow'
-  if (n === -1) return 'yesterday'
-  if (n > 1) return `in ${n} days`
-  return `${-n} days ago`
-}

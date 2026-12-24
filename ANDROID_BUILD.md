@@ -1,34 +1,49 @@
-# Building the Android APK
+# Building the Android app
 
-The React app is the frontend that runs **inside** the native Android shell (a Capacitor WebView). The `android/` project is now committed, so you only need Android Studio + JDK 17 on your PC to produce an APK.
+The React app runs inside a native Android shell (Capacitor). `app/android/` is part of the repo, so an APK needs only:
 
-## Prerequisites (one-time)
-1. Install **Android Studio** (https://developer.android.com/studio) — it bundles the required JDK and SDK manager.
-2. In Android Studio → Settings → SDK Manager, make sure **Android SDK Platform 34+** and **Build-Tools** are installed.
+- **Node 22+**
+- **JDK 17** (comes with Android Studio)
+- **Android SDK**: Platform 34 and Build-Tools 34 (Android Studio → Settings → SDK Manager)
 
-## Steps
+## Build
+
 ```bash
 cd app
-npm install            # installs @capacitor/android among others
-npm run build          # produces dist/ (the React frontend)
-npx cap sync android   # copies dist/ into android/app/src/main/assets/public
+npm install
+npm run build          # web app → dist/
+npx cap sync android   # copies it into the Android project
+cd android
+./gradlew assembleRelease      # Windows: .\gradlew assembleRelease
 ```
-Then either:
-- **Open in Android Studio:** `npx cap open android` → Run ▶ on a connected phone/emulator, or
-- **Build APK from terminal:**
-  ```bash
-  cd android
-  gradlew assembleDebug        # Windows: .\gradlew assembleDebug
-  ```
-  APK appears at `android/app/build/outputs/apk/debug/app-debug.apk` — copy to your phone and install (allow "Install unknown apps").
 
-## After changing any code
-```bash
-cd app && npm run build && npx cap sync android
-```
-(then rebuild in Android Studio, or run gradlew again). Native pieces already wired: LocalNotifications (reminders), Browser (opening links), Filesystem + Share + FileOpener (Locker files, data export) and the app's own `GmailAuthPlugin` (native Gmail sign-in — needs Google Play Services on the phone).
+The APK is in `app/android/app/build/outputs/apk/release/attendance-tracker-<version>-release.apk`.
+Copy it to the phone, open it and allow "Install unknown apps".
 
-The version shown on the phone comes from `versionCode` / `versionName` in `android/app/build.gradle`.
+To run on a connected phone while developing: `npx cap open android`, then Run ▶.
 
-## Release build (Play Store / clean signing)
-Create a keystore (`keytool -genkey ...`) and configure `android/app/signing.properties`, then `gradlew assembleRelease`. See https://capacitorjs.com/docs/android/building for details.
+Tests of the Android side (dates, times, reminders, check schedule): `./gradlew testDebugUnitTest`.
+
+## Signing: always use the same key
+
+Android installs an update over the old app only if both are signed with the **same key**. With another key the old app
+has to be uninstalled first, and its data goes with it (export a backup before: Settings → Backup & data).
+Gmail sign-in also depends on the key: its SHA-1 is registered in Google Cloud ([GMAIL_SETUP.md](GMAIL_SETUP.md)).
+
+1. Create the key once, and back it up somewhere safe — it can't be recovered:
+   ```bash
+   cd app/android
+   keytool -genkeypair -v -keystore attendancetracker.keystore -alias attendancetracker -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Tell Gradle about it:
+   ```bash
+   cp app/signing.properties.example app/signing.properties   # then fill in your passwords
+   ```
+
+Both files are ignored by git; never commit or share them. Without `signing.properties`, the release build is signed with
+that computer's debug key — fine for a try, but every computer has a different one.
+
+## New version
+
+Raise `versionCode` (always) and `versionName` in `app/android/app/build.gradle`, and `version` in `app/package.json`,
+add an entry to [docs/PROGRESS.md](docs/PROGRESS.md), then build.

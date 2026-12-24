@@ -14,12 +14,7 @@ import { SliderField, Toggle } from './ui/parts'
 import { useTheme } from '../theme/ThemeProvider'
 import type { ThemeChoice } from '../theme/ThemeProvider'
 import { THEME_TOKENS } from '../theme/tokens'
-import type { ExtractedDeadline } from '../logic/deadlines'
 import { AUTO_ADD_DEFAULT, CATEGORY_LABEL, type DeadlineCategory } from '../logic/deadlineCategory'
-import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
-import type { ExtractedHoliday } from '../logic/holidays'
-import FoundHolidays from './FoundHolidays'
-import FoundDeadlines from './FoundDeadlines'
 import { todayStr, formatShort } from '../logic/dates'
 import { countFromOf } from '../logic/attendance'
 import { clock } from '../logic/due'
@@ -30,73 +25,6 @@ import SmartImportSettings from './SmartImportSettings'
 import { defaultRedirectUri, loadGmailConfig, saveGmailConfig } from '../logic/gmail'
 import { nativeSigningInfo, useNativeGmail } from '../logic/gmailNative'
 import { openExternal } from './Locker'
-
-// ------------------------------------------------------------
-// Deadline paste extraction (D-series): paste a class-group message,
-// preview detected deadlines, edit/select, then save the chosen ones.
-// ------------------------------------------------------------
-function DeadlinePaste() {
-  const { data } = useApp()
-  const [text, setText] = useState('')
-  const [results, setResults] = useState<ExtractedDeadline[] | null>(null)
-  const [savedMsg, setSavedMsg] = useState<string | null>(null)
-  const [holidays, setHolidays] = useState<ExtractedHoliday[]>([])
-
-  const reader = deadlineReaderOf(data.settings)
-  const [reading, setReading] = useState(false)
-
-  async function run() {
-    setReading(true)
-    setSavedMsg(null)
-    const { items: r, holidays: hol, fallbackReason } = await readDeadlines(text, todayStr(), data.subjects, reader)
-    setHolidays(hol)
-    setReading(false)
-    setResults(r)
-    if (fallbackReason) {
-      setSavedMsg(`Smart reader unavailable (${fallbackReason}) — used the Standard reader.`)
-      return
-    }
-    setSavedMsg(null)
-  }
-
-  function onSaved(n: number) {
-    setSavedMsg(n > 0 ? `Saved ${n} deadline${n === 1 ? '' : 's'} ✓` : 'Nothing selected.')
-    setResults(null)
-    setText('')
-  }
-
-  return (
-    <div className="paste-box" style={{ marginBottom: 16 }}>
-      <textarea
-        placeholder="Paste the message here"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <div className="row" style={{ marginTop: 8, gap: 8 }}>
-        <button className="secondary big-btn grow" disabled={text.trim().length < 4 || reading} onClick={() => void run()}>
-          {reading ? 'Reading…' : reader === 'smart' ? '✨ Read with Smart AI' : 'Find deadlines & holidays'}
-        </button>
-        {results && (
-          <button className="danger-quiet big-btn" onClick={() => { setResults(null); setHolidays([]); setText('') }}>
-            Clear
-          </button>
-        )}
-      </div>
-
-      {savedMsg && <div className="msg" style={{ marginTop: 8 }}>{savedMsg}</div>}
-
-      {results && (
-        <div style={{ marginTop: 12 }}>
-          {results.length === 0 && holidays.length === 0 && (
-            <div className="card msg">No deadlines or holidays detected — check the message has a date and says what it is (a submission, test, registration, holiday…).</div>
-          )}
-          <FoundHolidays items={holidays} />
-          <FoundDeadlines items={results} sourceText={text} onSaved={onSaved} />
-        </div>
-      )}
-    </div>
-  )
-}
 
 function thresholdEmoji(n: number): string {
   if (n >= 90) return '🎯'
@@ -231,6 +159,41 @@ function Group({ id, icon, title, summary, children }: { id: string; icon: strin
   )
 }
 
+/** Options that are rarely needed: one line until opened. */
+function Fold({ title, info, children, startOpen = false }: { title: string; info?: string; children: ReactNode; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen)
+  return (
+    <div className={`settings-fold${open ? ' open' : ''}`}>
+      <button type="button" className="settings-fold-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="grow" style={{ minWidth: 0 }}><b>{title}</b>{info && !open && <span className="settings-group-summary">{info}</span>}</span>
+        <ChevronDown size={18} className={`subj-chevron ${open ? 'open' : ''}`} />
+      </button>
+      {open && <div className="settings-fold-body">{children}</div>}
+    </div>
+  )
+}
+
+/** Title, one line of explanation, and a switch (plus a time once it is on). */
+function SwitchRow({ title, info, checked, onChange, time, onTime }: {
+  title: string
+  info?: string
+  checked: boolean
+  onChange: (v: boolean) => void
+  time?: string
+  onTime?: (t: string) => void
+}) {
+  return (
+    <div className="settings-row">
+      <div className="grow" style={{ minWidth: 0 }}>
+        <b>{title}</b>
+        {info && <div className="msg">{info}</div>}
+      </div>
+      {checked && onTime && <input type="time" className="settings-time" aria-label={`${title}: time`} value={time} onChange={(e) => onTime(e.target.value)} />}
+      <Toggle checked={checked} onChange={onChange} label={title} />
+    </div>
+  )
+}
+
 export default function Settings() {
   const { data, setData, updateSettings, resetAll, addHoliday, deleteHoliday } = useApp()
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
@@ -269,8 +232,6 @@ export default function Settings() {
     <div className="screen pad">
       <h1 style={{ margin: '8px 0 12px' }}>Settings</h1>
 
-      <p className="msg" style={{ margin: '0 0 12px' }}>Tap a section to open it.</p>
-
       <Group id="attendance" icon="📊" title="Attendance"
         summary={`Target ${s.threshold}% · ${s.ignorePastAttendance ? `counting from ${formatShort(countFromOf(data, todayStr()))}` : 'whole semester'}${s.unmarkedAsPresent ? ' · unmarked = present' : ''}`}>
         <SliderField
@@ -283,85 +244,49 @@ export default function Settings() {
           hint="Every warning and “can skip” number uses this."
         />
 
-        <SliderField
-          label="Assumed attendance for past unmarked classes"
-          value={s.assumedPastAttendance}
-          min={0}
-          max={100}
-          onChange={(n) => updateSettings({ assumedPastAttendance: n })}
-          hint={
-            s.unmarkedAsPresent
-              ? 'Not used right now — “Count unmarked classes as present” is on.'
-              : s.ignorePastAttendance
-                ? 'Not used right now — “Start counting from today only” is on.'
-                : 'Used until you mark a day or type real ERP totals.'
-          }
-        />
+        <div className="card settings-rows">
+          {/* "Start fresh": mid-semester adopters can ignore everything before today. */}
+          <SwitchRow title="Start counting from today only" info={s.ignorePastAttendance ? 'Only classes you mark from this day count.' : 'Off: the whole semester counts.'}
+            checked={s.ignorePastAttendance} onChange={(v) => updateSettings({ ignorePastAttendance: v })} />
+          {s.ignorePastAttendance && (
+            <label className="settings-row">
+              <span className="grow">Count from</span>
+              <input type="date" value={countFromOf(data, todayStr())} max={todayStr()} min={s.semesterStart ?? undefined}
+                onChange={(e) => e.target.value && updateSettings({ countFromDate: e.target.value })} style={{ width: 'auto' }} aria-label="Count attendance from" />
+            </label>
+          )}
+          {/* B14: what an unmarked class means */}
+          <SwitchRow title="Count unmarked classes as present" info={s.unmarkedAsPresent ? 'Mark Absent when you miss one.' : 'Off: they use the assumed attendance.'}
+            checked={!!s.unmarkedAsPresent} onChange={(v) => updateSettings({ unmarkedAsPresent: v })} />
+        </div>
 
-        {/* "Start fresh": mid-semester adopters can ignore everything before today. */}
-        <label className={`card row spread toggle-row ${s.ignorePastAttendance ? 'on' : ''}`} style={{ alignItems: 'center' }}>
-          <span>
-            <b>Start counting from today only</b>
-            <div className="class-meta">
-              {s.ignorePastAttendance
-                ? `Counting only the classes you mark from ${formatShort(countFromOf(data, todayStr()), true)} — nothing before, no assumed attendance. Uncheck to go back to the whole semester.`
-                : 'Off: everything since the semester start counts (your marks + assumed attendance for the rest).'}
-            </div>
-          </span>
-          <input
-            type="checkbox"
-            checked={s.ignorePastAttendance}
-            onChange={(e) => updateSettings({ ignorePastAttendance: e.target.checked })}
-          />
-        </label>
-        {s.ignorePastAttendance && (
-          <label className="card row spread" style={{ alignItems: 'center' }}>
-            <span className="msg" style={{ color: 'var(--text)' }}>Count from</span>
-            <input
-              type="date"
-              value={countFromOf(data, todayStr())}
-              max={todayStr()}
-              min={s.semesterStart ?? undefined}
-              onChange={(e) => e.target.value && updateSettings({ countFromDate: e.target.value })}
-              style={{ width: 'auto' }}
-              aria-label="Count attendance from"
+        {!s.unmarkedAsPresent && !s.ignorePastAttendance && (
+          <Fold title="Assumed attendance" info={`${s.assumedPastAttendance}% for past classes you didn’t mark`}>
+            <SliderField
+              label="For past unmarked classes"
+              value={s.assumedPastAttendance}
+              min={0}
+              max={100}
+              onChange={(n) => updateSettings({ assumedPastAttendance: n })}
+              hint="Used until you mark the class."
             />
-          </label>
+          </Fold>
         )}
 
-        {/* B14: what an unmarked class means */}
-        <label className={`card row spread toggle-row ${s.unmarkedAsPresent ? 'on' : ''}`} style={{ alignItems: 'center' }}>
-          <span>
-            <b>Count unmarked classes as present</b>
-            <div className="class-meta">
-              {s.unmarkedAsPresent
-                ? 'On: any class you don’t mark counts as attended (today’s too). Mark Absent when you miss one.'
-                : 'Off: past unmarked classes use the assumed % above; today’s count once you mark them.'}
-            </div>
-          </span>
-          <input
-            type="checkbox"
-            checked={!!s.unmarkedAsPresent}
-            onChange={(e) => updateSettings({ unmarkedAsPresent: e.target.checked })}
-          />
-        </label>
-
-
-          <div className="settings-sub">Real totals from the college ERP</div>
-        <div className="msg" style={{ marginBottom: 8 }}>
-          The totals replace the app’s figures up to the day you choose. Classes after that day are added from your marks.
-        </div>
-        {data.subjects.length === 0 && <div className="card msg">No subjects yet.</div>}
-        {data.subjects.map((sub) => (
-          <ErpRow key={sub.id} id={sub.id} short={sub.shortName} attended={sub.typedAttended} held={sub.typedHeld} asOf={sub.typedAsOf} />
-        ))}
-
-
+        <Fold title="Totals from the college (ERP)" info={(() => {
+          const n = data.subjects.filter((x) => x.typedHeld !== undefined).length
+          return n ? `Typed for ${n} subject${n === 1 ? '' : 's'}` : 'Type the college’s own numbers per subject'
+        })()}>
+          <div className="msg" style={{ marginBottom: 8 }}>They replace the app’s figures up to the day you choose; later classes are added from your marks.</div>
+          {data.subjects.length === 0 && <div className="msg">No subjects yet.</div>}
+          {data.subjects.map((sub) => (
+            <ErpRow key={sub.id} id={sub.id} short={sub.shortName} attended={sub.typedAttended} held={sub.typedHeld} asOf={sub.typedAsOf} />
+          ))}
+        </Fold>
       </Group>
 
       <Group id="semester" icon="🎓" title="Semester &amp; classes"
         summary={[s.semesterStart && s.semesterEnd ? `${formatShort(s.semesterStart)} – ${formatShort(s.semesterEnd, true)}` : 'Semester dates not set', s.myBatch ? `batch ${s.myBatch}` : 'no batch chosen', `${data.holidays.length} holiday${data.holidays.length === 1 ? '' : 's'}`].join(' · ')}>
-          <div className="settings-sub">Semester</div>
         <div className="card">
           <label className="small-label">Semester name</label>
           <input
@@ -404,82 +329,32 @@ export default function Settings() {
           >
             {semSaved ? '✓ Saved!' : semDirty ? 'Save semester dates' : 'Semester dates saved ✓'}
           </button>
-          <div className="msg">
-            Classes only appear inside this range; the monthly plan needs both. Saving re-dates your timetable to the
-            start date so Today, Calendar and the Plan update immediately.
-          </div>
+          <div className="msg">Classes only appear and count between these dates.</div>
         </div>
 
         {/* Batch rule (doc T8 + user requirement): div A has batches A1/A2/A3.
             The app shows only slots tagged with my batch or untagged (whole class). */}
-
-          <div className="settings-sub">Class &amp; batch</div>
-        <div className="card">
-          <label className="small-label">Division</label>
-          {/* Division is a chip row so it can be changed with one tap (and
-              re-tapped to deselect) — same pattern as the batch picker. */}
-          <div className="batch-grid" role="radiogroup" aria-label="Division">
-            {(['', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const).map((d) => {
-              const on = effDivision(s) === d
-              return (
-                <button
-                  key={d || 'none'}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  className={`batch-opt ${on ? 'on' : ''}`}
-                  onClick={() => updateSettings({ myDivision: on ? '' : d })}
-                >
-                  {d === '' ? 'Not set' : `Division ${d}`}
-                </button>
-              )
-            })}
-          </div>
-          <label className="small-label" style={{ marginTop: 8 }}>Batch</label>
-          <div className="batch-grid" role="radiogroup" aria-label="Batch">
-            {(['', '1', '2', '3'] as const).map((b) => {
-              const division = effDivision(s)
-              const on = division !== '' && batchNumberOf(s.myBatch) === b
-              return (
-                <button
-                  key={b || 'all'}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  disabled={division === ''}
-                  className={`batch-opt ${on ? 'on' : ''}`}
-                  onClick={() => updateSettings({ myBatch: `${division}${b}` })}
-                >
-                  {b === '' ? 'Whole division' : `Batch ${division}${b}`}
-                </button>
-              )
-            })}
-          </div>
-          <div className="msg" style={{ marginTop: 8 }}>
-            Your timetable is filtered by this: classes marked for other batches are hidden;
-            classes with no batch tag (like a plain “A SDC (L)”) belong to everyone.
-          </div>
+        <div className="card settings-rows">
+          <label className="settings-row">
+            <span className="grow"><b>Division</b></span>
+            <select className="settings-select" value={effDivision(s)} onChange={(e) => updateSettings({ myDivision: e.target.value })}>
+              <option value="">Not set</option>
+              {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </label>
+          <label className="settings-row">
+            <span className="grow"><b>Batch</b><span className="msg" style={{ display: 'block' }}>Other batches’ classes are hidden.</span></span>
+            <select className="settings-select" value={effDivision(s) ? batchNumberOf(s.myBatch) : ''} disabled={!effDivision(s)}
+              onChange={(e) => updateSettings({ myBatch: `${effDivision(s)}${e.target.value}` })}>
+              <option value="">Whole division</option>
+              {['1', '2', '3'].map((b) => <option key={b} value={b}>{effDivision(s)}{b}</option>)}
+            </select>
+          </label>
+          <SwitchRow title="Sunday classes" checked={s.sundayClasses} onChange={(v) => updateSettings({ sundayClasses: v })} />
         </div>
 
-
-        <div className="card row spread">
-          <div>
-            <b>Sunday classes</b>
-            <div className="msg">Sunday is off by default.</div>
-          </div>
-          <Toggle
-            checked={s.sundayClasses}
-            onChange={(v) => updateSettings({ sundayClasses: v })}
-            label="Sunday classes"
-          />
-        </div>
-
-
-          <div className="settings-sub">Holidays &amp; exam days</div>
-        <div className="msg" style={{ marginBottom: 8 }}>
-          Holidays hide that day’s classes; exam days are marked on the calendar but still count normally (A12).
-        </div>
-        {data.holidays.length === 0 && <div className="card msg">No holidays or exam days yet.</div>}
+        <Fold title="Holidays & exam days" info={data.holidays.length ? `${data.holidays.length} added` : 'None yet'}>
+        <div className="msg" style={{ marginBottom: 8 }}>Classes on holidays don’t count. Exam days are only marked on the calendar.</div>
         {data.holidays.map((h) => (
           <div className="card row spread" key={h.id}>
             <div>
@@ -509,7 +384,7 @@ export default function Settings() {
           <div className="card row spread" style={{ marginTop: 6 }}>
             <div>
               <b>Exam day</b>
-              <div className="msg">Off by mistake? No — exam days keep counting for attendance.</div>
+              <div className="msg">Its classes still count.</div>
             </div>
             <Toggle checked={holIsExam} onChange={setHolIsExam} label="Exam day" />
           </div>
@@ -531,124 +406,68 @@ export default function Settings() {
             </button>
           </div>
         </div>
-
-
+        </Fold>
       </Group>
 
       <Group id="notifications" icon="🔔" title="Notifications"
-        summary={`Deadlines from 10 days to 10 minutes before · tomorrow’s classes ${s.classPreviewOn === false ? 'off' : `at ${clock(s.classPreviewTime ?? s.notificationTime)}`} · evening reminder ${s.eveningReminderOn ? `at ${clock(s.eveningReminderTime)}` : 'off'}`}>
+        summary={`Deadlines · tomorrow’s classes ${s.classPreviewOn === false ? 'off' : `at ${clock(s.classPreviewTime ?? s.notificationTime)}`} · attendance ${s.eveningReminderOn ? `at ${clock(s.eveningReminderTime)}` : 'off'}`}>
 
         {/* Escape hatch: if the user dismissed the Android 13+ permission prompt
             (or denied it), requestPermissions() never re-prompts — this button
             gives them a way to trigger the system dialog again. */}
         <NotifyPermissionRow />
 
-        <div className="card">
-          <b>Deadline reminders</b>
-          <div className="msg">
-            10, 7, 3 and 1 days, 12, 6 and 2 hours, and 10 minutes before — until you tick the deadline off. A deadline without a time counts as 11:59 PM the day before.
+        <div className="card settings-rows">
+          <div className="settings-row">
+            <div className="grow" style={{ minWidth: 0 }}>
+              <b>Deadline reminders</b>
+              <div className="msg">10, 7, 3 and 1 days, 12, 6 and 2 hours, and 10 minutes before, until you tick it off.</div>
+            </div>
           </div>
-          <label className="small-label" style={{ marginTop: 10, display: 'block' }}>Day reminders, if no time is given</label>
-          <input
-            type="time"
-            value={s.notificationTime}
-            onChange={(e) => updateSettings({ notificationTime: e.target.value || '18:00' })}
-          />
-          <div className="msg">Deadlines with an exact time get theirs exactly 10, 7, 3 and 1 days before it.</div>
+          <label className="settings-row">
+            <span className="grow"><b>Day reminders at</b><span className="msg" style={{ display: 'block' }}>For deadlines without a time (they count as 11:59 PM the day before).</span></span>
+            <input type="time" className="settings-time" value={s.notificationTime} onChange={(e) => updateSettings({ notificationTime: e.target.value || '18:00' })} />
+          </label>
+          <SwitchRow title="Tomorrow’s classes" info="Which to attend and which you can skip." checked={s.classPreviewOn !== false} onChange={(v) => updateSettings({ classPreviewOn: v })}
+            time={s.classPreviewTime ?? s.notificationTime} onTime={(t) => updateSettings({ classPreviewTime: t || undefined })} />
+          <SwitchRow title="Mark your attendance" info="In the evening, if classes are still unmarked." checked={s.eveningReminderOn} onChange={(v) => updateSettings({ eveningReminderOn: v })}
+            time={s.eveningReminderTime} onTime={(t) => updateSettings({ eveningReminderTime: t || '20:00' })} />
         </div>
-
-        <div className="card row spread">
-          <div>
-            <b>Tomorrow’s classes</b>
-            <div className="msg">The day before: which classes to attend and which you can skip.</div>
-          </div>
-          <Toggle checked={s.classPreviewOn !== false} onChange={(v) => updateSettings({ classPreviewOn: v })} label="Tomorrow’s classes" />
-        </div>
-        {s.classPreviewOn !== false && (
-          <div className="field-row">
-            <label className="small-label">At time</label>
-            <input
-              type="time"
-              value={s.classPreviewTime ?? s.notificationTime}
-              onChange={(e) => updateSettings({ classPreviewTime: e.target.value || undefined })}
-            />
-          </div>
-        )}
-
-        {/* F4: evening "mark your attendance" nudge (B11) */}
-        <div className="card row spread">
-          <div>
-            <b>Evening mark reminder</b>
-            <div className="msg">Nudges you if today’s classes aren’t all marked.</div>
-          </div>
-          <Toggle
-            checked={s.eveningReminderOn}
-            onChange={(v) => updateSettings({ eveningReminderOn: v })}
-            label="Evening mark reminder"
-          />
-        </div>
-        {s.eveningReminderOn && (
-          <div className="field-row">
-            <label className="small-label">At time</label>
-            <input
-              type="time"
-              value={s.eveningReminderTime}
-              onChange={(e) => updateSettings({ eveningReminderTime: e.target.value || '20:00' })}
-            />
-          </div>
-        )}
-
-
       </Group>
 
       <Group id="smart" icon="✨" title="Smart import (AI)"
-        summary={`${hasGeminiKey() ? 'Gemini key added' : 'No Gemini key yet'} · deadlines read by ${deadlineReaderOf(s) === 'smart' ? 'Smart AI' : 'Standard'}`}>
+        summary={hasGeminiKey() ? 'Gemini key added — reads timetables, syllabi, messages and email' : 'Add a free Gemini key to let AI read for you'}>
         <SmartImportSettings />
-
-
       </Group>
 
-      <Group id="deadlines" icon="📬" title="Deadlines &amp; email"
-        summary="Paste a college message · connect Gmail">
-          <div className="settings-sub">Paste a deadline message</div>
-        <DeadlinePaste />
-
-
-          <div className="settings-sub">College email</div>
-        <GmailSetup />
+      <Group id="email" icon="📬" title="College email" summary="Deadlines from your Gmail, checked every hour">
         <EmailInbox />
+        <Fold title="How to set up Gmail" info="Once, about 10 minutes">
+          <GmailSetup />
+        </Fold>
 
-          <div className="settings-sub">Automatic email check</div>
-        <div className="card">
-          <div className="msg">{hasGeminiKey() ? 'Gemini reads each new email once.' : 'Add a Gemini key (Smart import) and AI reads your emails; until then a simple reader does.'} Gmail is checked every hour — in the background on Android, and when you open the app. Deadlines in the ticked kinds are added straight away; everything else (scholarships, internships, competitions…) waits above for you to add.</div>
-          <label className="row spread"><b>Add important deadlines automatically</b>
-            <Toggle checked={s.emailAutoAdd !== false} onChange={(v) => updateSettings({ emailAutoAdd: v })} label="Auto-add" /></label>
-          {(Object.keys(CATEGORY_LABEL) as DeadlineCategory[]).filter((c) => c !== 'other').map((c) => {
-            const cats = s.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
-            return (
-              <label key={c} className="row">
-                <input type="checkbox" checked={cats.includes(c)} disabled={s.emailAutoAdd === false}
-                  onChange={(e) => updateSettings({ emailAutoAddCategories: e.target.checked ? [...cats, c] : cats.filter((x) => x !== c) })} />
-                <span>{CATEGORY_LABEL[c]}</span>
-              </label>
-            )
-          })}
-          <label className="row spread"><span><b>Only from my college's email</b><div className="msg">Mail from anyone else is never added by itself — it waits for you to review.</div></span>
-            <Toggle checked={s.emailCollegeOnly !== false} onChange={(v) => updateSettings({ emailCollegeOnly: v })} label="College only" /></label>
-          {s.emailCollegeOnly !== false && (
-            <label className="row spread" style={{ gap: 10 }}>
-              <span><b>College mail domain</b><div className="msg">The part after @ in your college’s emails. Leave empty if you connected your college account.</div></span>
-              <input value={s.emailCollegeDomain ?? ''} placeholder="Domain" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{ width: 150 }}
-                onChange={(e) => updateSettings({ emailCollegeDomain: e.target.value })} />
-            </label>
-          )}
-          <label className="row spread"><span><b>Read attached PDFs and photos</b><div className="msg">Of your college’s emails, by Gemini (needs your Gemini key). They are sent to Google together with the email.</div></span>
-            <Toggle checked={s.emailAttachments !== false} onChange={(v) => updateSettings({ emailAttachments: v })} label="Read attachments" /></label>
-          <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: about every hour, even with the app closed — adds important deadlines and tells you how many new emails need review.</div></span>
-            <Toggle checked={s.emailBackgroundCheck !== false} onChange={(v) => updateSettings({ emailBackgroundCheck: v })} label="Background check" /></label>
+        <div className="card settings-rows">
+          <SwitchRow title="Add important deadlines automatically" info="Everything else waits above for you to review." checked={s.emailAutoAdd !== false} onChange={(v) => updateSettings({ emailAutoAdd: v })} />
+          <SwitchRow title="Check every hour in the background" info="Also with the app closed." checked={s.emailBackgroundCheck !== false} onChange={(v) => updateSettings({ emailBackgroundCheck: v })} />
         </div>
 
-
+        <Fold title="What is added, and from whom" info={`${(s.emailAutoAddCategories ?? AUTO_ADD_DEFAULT).length} of ${AUTO_ADD_DEFAULT.length} kinds · ${s.emailCollegeOnly !== false ? 'only college mail' : 'any sender'}`}>
+          <div className="settings-rows">
+            {(Object.keys(CATEGORY_LABEL) as DeadlineCategory[]).filter((c) => c !== 'other').map((c) => {
+              const cats = s.emailAutoAddCategories ?? AUTO_ADD_DEFAULT
+              return <SwitchRow key={c} title={CATEGORY_LABEL[c]} checked={cats.includes(c)} onChange={(v) => updateSettings({ emailAutoAddCategories: v ? [...cats, c] : cats.filter((x) => x !== c) })} />
+            })}
+            <SwitchRow title="Only from my college’s email" info="Mail from anyone else waits for review." checked={s.emailCollegeOnly !== false} onChange={(v) => updateSettings({ emailCollegeOnly: v })} />
+            {s.emailCollegeOnly !== false && (
+              <label className="settings-row" style={{ flexWrap: 'wrap' }}>
+                <span className="grow"><b>College mail domain</b><span className="msg" style={{ display: 'block' }}>The part after @. Only needed if you connected a personal Gmail.</span></span>
+                <input value={s.emailCollegeDomain ?? ''} placeholder="Domain" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => updateSettings({ emailCollegeDomain: e.target.value })} />
+              </label>
+            )}
+            <SwitchRow title="Read attached PDFs and photos" info="Of college emails, by Gemini." checked={s.emailAttachments !== false} onChange={(v) => updateSettings({ emailAttachments: v })} />
+          </div>
+        </Fold>
       </Group>
 
       <Group id="appearance" icon="🎨" title="Appearance"
@@ -681,32 +500,11 @@ export default function Settings() {
           ))}
         </div>
 
-
         {/* F13 / F14 display toggles */}
-        <div className="card row spread">
-          <div>
-            <b>Show room &amp; teacher</b>
-            <div className="msg">On subject cards and class lists.</div>
-          </div>
-          <Toggle
-            checked={s.showRoomTeacher}
-            onChange={(v) => updateSettings({ showRoomTeacher: v })}
-            label="Show room and teacher"
-          />
+        <div className="card settings-rows">
+          <SwitchRow title="Show room & teacher" checked={s.showRoomTeacher} onChange={(v) => updateSettings({ showRoomTeacher: v })} />
+          <SwitchRow title="Quick buttons in the calendar" info="Mark all present, add a deadline." checked={s.showQuickActions} onChange={(v) => updateSettings({ showQuickActions: v })} />
         </div>
-        <div className="card row spread">
-          <div>
-            <b>Quick actions</b>
-            <div className="msg">Mark-all and add-deadline buttons on the day screen.</div>
-          </div>
-          <Toggle
-            checked={s.showQuickActions}
-            onChange={(v) => updateSettings({ showQuickActions: v })}
-            label="Quick actions"
-          />
-        </div>
-
-
         <button className="secondary" style={{ width: '100%', marginTop: 8 }} onClick={() => updateSettings({ onboarded: false })}>
           Replay the welcome tour
         </button>
@@ -764,8 +562,6 @@ export default function Settings() {
 
           <div className="settings-sub">Semester archive</div>
         <ArchiveSection />
-
-
       </Group>
     </div>
   )
@@ -898,7 +694,7 @@ function GmailSetupAndroid() {
             {info?.sha1 && <button className="link-btn" onClick={() => copy('sha', info.sha1)}>{copied === 'sha' ? 'Copied' : 'Copy'}</button>}</div>
           Then <b>Create</b>. Nothing needs to be pasted back into the app.
         </li>
-        <li>Come back and tap <b>Connect Gmail &amp; fetch</b> in the College email card below, then pick your account and allow read-only access.</li>
+        <li>Come back and tap <b>Connect Gmail &amp; fetch</b> at the top of this section, then pick your account and allow read-only access.</li>
       </ol>
       <div className="msg" style={{ margin: 0 }}>
         The SHA-1 belongs to the APK you installed — if you later install a copy built on another computer, add its SHA-1 too.

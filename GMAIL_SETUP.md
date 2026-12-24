@@ -1,25 +1,10 @@
-# Gmail Integration Setup Guide
+# Gmail setup
 
-The Attendance Tracker can connect directly to your college email (Gmail) to
-automatically detect deadlines, exam dates and notices from incoming messages.
-Detected items appear as **suggestions** that you can accept (they become
-reminders/deadlines) or dismiss. If you don't want to connect an account, the
-**paste-box fallback** works with zero setup — just copy any email text into
-*Reminders → Paste*.
+The app can read deadlines, exam dates and notices from your Gmail (read-only). Important college deadlines are added to
+your list by themselves; everything else waits as a suggestion. You set this up once, in about 10 minutes, with your own
+free Google Cloud project — the app has no server of its own.
 
-Live connection uses OAuth 2.0 Authorization Code + PKCE (no backend server
-needed) and the Gmail REST API with read-only permission. Tokens are stored
-encrypted at rest in the app's local storage.
-
----
-
-## What the app needs from you
-
-A single value: a **Google Cloud OAuth Client ID**. You create it once, in
-about 5 minutes, following the steps below. The app never asks for your
-password — Google handles sign-in in its own page.
-
----
+Don't want to connect an account? Paste any message on the home screen instead.
 
 ## Android app (recommended): native sign-in
 
@@ -33,21 +18,34 @@ Services) — there is **no Client ID to paste** and no redirect URI.
 4. **Credentials → Create credentials → OAuth client ID** → type **Android**:
    - Package name: `com.attendancetracker.app`
    - SHA-1: the fingerprint of the key the installed APK was signed with.
-     The app shows it (with a copy button) in **Settings → Deadlines & email →
-     College email**. For your own keystore:
+     The app shows it (with a copy button) in **Settings → College
+     email → How to set up Gmail**. For your own keystore:
      `keytool -list -v -keystore attendancetracker.keystore -alias attendancetracker`
-5. In the app: **Connect Gmail & fetch** → pick the account → allow read-only
-   access. The app then checks mail on open (at most every hour) and
-   notifies you about new deadlines.
+5. In the app: **Settings → College email → Connect Gmail & fetch** → pick the account → allow read-only access.
+6. If it says your phone may delay the hourly check, tap **Allow**. On Xiaomi, Oppo, Realme, OnePlus, Vivo, Samsung,
+   Huawei and Honor phones, also follow the extra tip shown there.
 
-Code: `android/app/src/main/java/com/attendancetracker/app/GmailAuthPlugin.java`
-(native) and `app/src/logic/gmailNative.ts` (bridge).
+### What happens then
+
+- New email is checked **every hour**, also with the app closed or the screen off. If the phone was switched off, the
+  check runs about a minute after it is on and unlocked. After "Force stop" nothing runs until you open the app.
+- With a Gemini key (Settings → Smart import), **Gemini reads each new email once**, including PDFs and photos attached to
+  college emails. No new email, no request. If the free limit is reached, a simple offline reader fills in and Gemini reads
+  those emails at a later check. Without a key, the simple reader is used (text only).
+- Exams, submissions, official forms and college events from your college's addresses are **added**; scholarships,
+  internships, competitions and mail from others wait for **review**. Change this under "What is added, and from whom".
+- Connected a personal Gmail? Enter your **College mail domain** there.
+
+Code: `app/android/…/GmailAuthPlugin.java` (sign-in), `EmailCheckAlarm.java` / `GmailCheck.java` / `GeminiReader.java`
+(background check), `app/src/logic/gmailNative.ts` (bridge) and `emailCheck.ts` (what becomes a deadline).
 
 | Android symptom | Fix |
 |---|---|
 | "Google doesn't recognise this app yet" (code 10) | The Android OAuth client is missing, or its package name / SHA-1 doesn't match the installed APK. |
 | Sign-in works but access is denied | Add the account under **Test users** on the consent screen. |
-| Asked to sign in again after ~a week | Expected while the Google project is in "Testing". |
+| Asked to sign in again after ~a week | Expected while the Google project is in "Testing". You get a notification. |
+| "Last check" is hours old | Tap **Allow** in Settings → College email and follow the tip for your phone brand. |
+| Worked before, not after installing a new APK | It was signed with another key: add its SHA-1 as another Android client. |
 
 ---
 
@@ -78,22 +76,20 @@ Code: `android/app/src/main/java/com/attendancetracker/app/GmailAuthPlugin.java`
 1. **APIs & Services → Credentials → + Create Credentials → OAuth client ID**.
 2. Application type: **Web application**.
 3. Under **Authorized redirect URIs**, add the exact URI shown by the app in
-   *Settings → College email* (it is displayed next to the Client ID field).
+   *Settings → College email → How to set up Gmail*.
    Examples:
    - Local dev: `http://localhost:5173/` (or `:5174/` if 5173 was busy —
      use exactly what the app shows)
    - Hosted web build: `https://your-domain/`
-   - Android (Capacitor): `io.attendancetracker.app://callback`
 4. **Create** → copy the **Client ID** (the long string ending in
    `.apps.googleusercontent.com`). No secret is needed — PKCE replaces it.
 
 ### 5. Connect inside the app
-1. Open the app → **Settings → College email**.
-2. Paste the Client ID → **Save**. The app shows the redirect URI to register.
-3. Tap **Connect email** → sign in with your college account → allow access.
-4. Use **Fetch now** (or let the app fetch on launch) to scan recent mail.
-   New suggestions appear under Reminders and on the Today screen.
-5. **Disconnect** anytime — this wipes the stored tokens from the device.
+1. Open the app → **Settings → College email → How to set up Gmail**.
+2. Paste the Client ID → **Save Client ID**.
+3. Tap **Connect Gmail & fetch** → sign in → allow access.
+4. The web version checks only while it is open.
+5. **Disconnect** any time — this wipes the stored tokens.
 
 ---
 
@@ -109,30 +105,21 @@ npm run dev
 Then open the URL Vite prints (usually `http://localhost:5173/`) and make sure
 that exact origin+path is registered as an Authorized redirect URI in step 4.
 
-## How it works under the hood
-
-- `app/src/logic/gmail.ts` — PKCE flow, token refresh, inbox fetch + parse
-- `app/src/logic/tokenCrypto.ts` — AES-GCM encryption of tokens at rest
-- `app/src/components/EmailInbox.tsx` — Connect / Fetch / Disconnect UI,
-  with the paste box as fallback
-- Suggestion accept/dismiss actions live in `app/src/data/store.tsx`
-
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `403 access_denied` after sign-in | Your email isn't listed as a **test user** (step 3.5), or consent screen misconfigured. |
 | `redirect_uri_mismatch` | The URI registered in Google Console differs from the one the app displays. Copy it exactly (trailing slash matters). |
-| Popup blocked | Allow popups for the app's origin, or use the full-page sign-in option. |
-| Nothing detected | The parser looks for date/deadline keywords in message bodies. Notices written as images/PDF attachments aren't parsed — use the paste fallback for those. |
+| Nothing detected | Without a Gemini key only the text of an email is read, by fixed rules. Add a key, or paste the notice on the home screen. |
 | Token lost after reinstall | Reconnect; tokens are device-local only. |
 
-## Privacy notes
+## Privacy
 
-- The app reads **only** messages from your account, on-device, with
-  read-only scope. Nothing is sent to any third-party server — mail goes
-  straight from Google's API to your browser/app.
-- Only extracted titles/dates become suggestions; full message bodies are
-  not persisted.
-- To revoke access later: Google Account → Security → Third-party apps →
-  remove *Attendance Tracker*, plus **Disconnect** in app Settings.
+- Read-only access, on your own Google project. The app has no server.
+- With a Gemini key saved, the text of **every new email in the connected account** — and PDFs or photos attached to college
+  emails — is sent to Google's Gemini once. On the free tier Google may use it to improve its products. Remove the key to
+  stop this, or switch attachments off.
+- Kept on the phone: the deadline, a short snippet and the sender. What the background check read is held until you next open
+  the app, then dropped.
+- To revoke access: **Disconnect** in the app, or Google Account → Security → third-party access.

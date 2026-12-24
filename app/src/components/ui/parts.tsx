@@ -143,35 +143,6 @@ export function Sheet({
 }
 
 // ------------------------------------------------------------
-// Chip row — rounded filter chips (All / Today / This week).
-// ------------------------------------------------------------
-export function ChipRow<T extends string>({
-  options,
-  value,
-  onChange,
-}: {
-  options: { id: T; label: string }[]
-  value: T
-  onChange: (v: T) => void
-}) {
-  return (
-    <div className="chip-row" role="tablist">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          role="tab"
-          aria-selected={o.id === value}
-          className={`chip ${o.id === value ? 'on' : ''}`}
-          onClick={() => onChange(o.id)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-// ------------------------------------------------------------
 // Toggle switch — 48px tall row target, round knob.
 // ------------------------------------------------------------
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {

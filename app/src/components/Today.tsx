@@ -9,7 +9,7 @@
 // ============================================================
 
 import { useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Moon, SunMedium, BookOpenCheck } from 'lucide-react'
+import { ClipboardPaste, Moon, SunMedium } from 'lucide-react'
 import { useApp } from '../data/store'
 import type { DateStr, MarkStatus } from '../data/model'
 import { newId } from '../data/model'
@@ -517,18 +517,6 @@ export default function Today({ go }: { go: (t: Tab, subjectId?: string) => void
           </div>
         </>
       )}
-
-      {/* ---------- revise next banner ---------- */}
-      <div className="banner card-like">
-        <BookOpenCheck size={30} />
-        <div className="grow">
-          <b>Revise next</b>
-          <div className="banner-sub">Study progress arrives in Step 6 — until then, plan your own revision.</div>
-        </div>
-        <button className="pill-btn light" onClick={() => go('subjects')}>
-          Open
-        </button>
-      </div>
 
       {/* Subject percentages live in the dedicated Subjects tab — not repeated here. */}
 

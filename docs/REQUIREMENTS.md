@@ -1,75 +1,59 @@
-# Attendance Tracker — Requirements
+# What the app does
 
-Personal attendance tracker: upload your timetable and your target attendance percentage, and the app does the math for you — how many classes you can safely bunk, what happens if you attend/skip upcoming lectures, and reminders so you never drop below your threshold.
+✅ done · ❌ not there. Letters are the requirement numbers used in code comments where they still exist.
 
-Data stays on-device (IndexedDB / localStorage). Optional Gmail integration reads deadline/notice emails with user consent. No backend, no accounts, no tracking.
+## Timetable
+| | |
+|---|---|
+| Import from the college PDF, offline (Standard) or with AI (Smart); pasted text / CSV | ✅ |
+| Add, edit and remove classes by hand; "since the start" or "from today" | ✅ |
+| Changed timetable replaces the old one from a chosen day | ✅ |
+| Own division and batch only; 2-period labs count once | ✅ |
+| Import from Excel | ❌ dropped |
 
----
+## Attendance
+| | |
+|---|---|
+| Percentage, can skip / must attend per subject; target overall and per subject | ✅ |
+| Monthly plan up to the semester end; nothing counts after it | ✅ |
+| Holidays, exam days, no class, cancelled, swapped lectures | ✅ |
+| Assumed % or "present" for unmarked classes; count from a chosen day | ✅ |
+| College (ERP) totals up to a chosen day | ✅ |
 
-## A. Timetable
+## Deadlines
+| | |
+|---|---|
+| From pasted messages, email, or typed in; subject, date and exact time | ✅ |
+| No time given: due 11:59 PM the day before the date | ✅ |
+| Reminders 10, 7, 3, 1 days, 12, 6, 2 hours, 10 minutes before, until done; combined when at the same time | ✅ |
+| Edit everything; repeats recognised; "extended to" changes the date | ✅ |
+| Holiday notices from pasted messages | ✅ |
+| Reminder times per subject | ❌ |
 
-| ID | Requirement | Status |
-|----|-------------|--------|
-| A1 | Import timetable from PDF (structured college tables) | ✅ Done |
-| A2 | Import timetable from CSV | ✅ Done |
-| A3 | Import timetable from Excel (.xlsx) | ⚠️ Dependency installed, UI not wired |
-| A4 | Manual timetable editor (add/edit/remove lecture slots per day) | ✅ Done |
-| A5 | Lecture entry day-picker: selected days highlighted; tapping a day that already has this lecture removes it from that day (no need to delete + re-add) | ✅ Done |
-| A6 | Lab/practical double-periods count as ONE session (college rule) | ✅ Done |
-| A7 | Recurring weekly schedule drives "Today" and calendar automatically | ✅ Done |
+## Email (Gmail, read-only)
+| | |
+|---|---|
+| Checked every hour, also with the app closed; catches up after the phone was off | ✅ |
+| Gemini reads each new email exactly once; simple reader as stand-in | ✅ |
+| PDFs and photos attached to college emails | ✅ |
+| Only college exams, submissions, forms and events are added; the rest waits for review | ✅ |
 
-## B. Attendance Calculation
+## Notifications
+| | |
+|---|---|
+| Deadlines, "tomorrow's classes", "mark your attendance", new from email, sign-in needed | ✅ |
+| Low attendance | ❌ shown in the app only |
 
-| ID | Requirement | Status |
-|----|-------------|--------|
-| B1 | Per-subject attendance % from attended/conducted counts | ✅ Done |
-| B2 | Mark lectures attended/skipped from Today screen or week view | ✅ Done |
-| B3 | Target threshold per subject (default 75%) | ✅ Done |
-| B4 | "Bunk calculator": how many future classes can be missed while staying ≥ target | ✅ Done |
-| B5 | "Must-attend" warning when below/at risk of threshold | ✅ Done |
-| B6 | What-if planner (simulate attending/skipping N classes) | ❌ Not required (dropped) |
+## Study and the rest
+| | |
+|---|---|
+| Syllabus per subject (AI), Locker with notes, files and course links | ✅ |
+| CGPA planner | ✅ |
+| Backup and restore, semester archive, warning when storage is full | ✅ |
+| Month calendar, day and week strip | ✅ |
+| Full week view | ❌ |
 
-## C. Calendar & Views
-
-| ID | Requirement | Status |
-|----|-------------|--------|
-| C1 | Month calendar with scheduled lectures marked | ✅ Done |
-| C2 | Day strip on Today screen (sticky; only content below scrolls) | ✅ Done |
-| C3 | Week view | ❌ Pending |
-| C4 | Swipe left/right between main tabs anywhere on screen, with guards so horizontal scrollers (day strip), buttons, inputs, and vertical scroll never trigger a tab change | ✅ Done |
-
-## D. Reminders & Notifications
-
-| ID | Requirement | Status |
-|----|-------------|--------|
-| D1 | Local notifications for low-attendance subjects | ✅ Done |
-| D2 | Deadline reminders parsed from Gmail (paste box + inbox extraction) | ✅ Done |
-| D3 | Monthly projection card (end-of-month attendance forecast) | ✅ Done |
-| D4 | Notification permission handling on Android | ✅ Done |
-| D8 | Custom reminder times per subject | ❌ Pending |
-
-## E. Study Module
-
-| ID | Requirement | Status |
-|----|-------------|--------|
-| E1 | Course cards per subject (CourseParts) | ✅ Done |
-| E2 | Syllabus upload + parsing | ⚠️ Parser exists (`syllabusReader.ts`), no upload UI |
-| E5 | Marks entry & display per subject (MarksPanel) | ✅ Done |
-| E11 | CGPA planner (target ↔ required marks projection) | ✅ Done |
-| E-ai | AI tutor | ❌ Out of scope |
-
-## F. Settings & Platform
-
-| ID | Requirement | Status |
-|----|-------------|--------|
-| F1 | Gmail OAuth connect/disconnect (token encrypted at rest) | ✅ Done |
-| F2 | Paste-box manual extraction of deadlines from email text | ✅ Done |
-| F3 | Native-feel shell: status-bar tinting, no pinch-zoom/browser bounce, no tap highlights | ✅ Done |
-| F4 | Release-signed APK distribution (share via Drive/WhatsApp, install over old versions) | ✅ Done |
-| F6 | Permission-status display in settings | ❌ Pending |
-
-## Non-functional
-
-- **Offline-first:** all core features work without network.
-- **Privacy:** data never leaves the device except explicit Gmail fetch initiated by the user.
-- **Tests:** logic layer covered by Vitest unit tests (attendance, projection, deadlines, timetable import, storage).
+## Rules
+- Works offline; only Gmail and Gemini need the network, and only if you set them up.
+- No server, no account. What leaves the phone: see [GMAIL_SETUP.md](../GMAIL_SETUP.md#privacy).
+- Every rule has tests; whole semesters are simulated against an independent logbook.

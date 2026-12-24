@@ -2,7 +2,9 @@
 
 Chronological log of what has been built. Newest first. See [REQUIREMENTS.md](REQUIREMENTS.md) for the feature matrix and current gaps.
 
-## Next version (not released) — semester end, monthly plan and email fixes
+## 2026-12 — v1.8: AI email reading, exact deadlines, reliable reminders
+- **Settings** tidied: seven sections of at most one screen; rare options are folded away. The second paste box is gone (home screen and + have it).
+- **Clean-up**: unused `xlsx` package, code and styles removed; one Android guide instead of two; no known vulnerabilities in the packages.
 - **Semester end**: no classes are scheduled, counted or announced after the semester end date; Today says the semester is finished.
 - **Monthly plan**: past classes nobody marked are no longer "left" — they count like on the subject card (assumed %, or present); finished months show the percentage they ended on; a two-period lab marked once is one class.
 - **Reminders**: archiving, deleting all data or restoring cancels the old deadlines' reminders; ones left behind by older versions are cleaned up at start.
@@ -70,10 +72,11 @@ Chronological log of what has been built. Newest first. See [REQUIREMENTS.md](RE
 - Monthly projection card.
 - Local notifications for low attendance.
 
-## Known gaps / next up
-| Item | Ref | Notes |
-|------|-----|-------|
-| Excel (.xlsx) timetable import UI | A3 | dependency present, needs file-input wiring |
-| Week view | C3 | |
-| Per-subject custom reminder times | D8 | |
-| Gmail "Testing" mode re-sign-in (~weekly) | — | inherent to unverified Google projects with Gmail scope |
+## Known gaps
+
+| Item | Notes |
+|------|-------|
+| Week view | |
+| Reminder times per subject | |
+| Gmail asks to sign in again about weekly | While your Google project is in "Testing"; you get a notification |
+| Phone brands that stop background apps | The app shows what to switch on; it can't do it itself |

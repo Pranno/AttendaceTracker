@@ -76,8 +76,7 @@ export default function SmartImportSettings() {
       <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
         <KeyRound size={22} style={{ flex: 'none', marginTop: 2, color: 'var(--primary)' }} />
         <div className="msg" style={{ color: 'var(--text)' }}>
-          Smart import uses Google’s <b>Gemini</b> AI to read your timetable and syllabus PDFs (or photos) — any layout,
-          in full detail — and the deadlines in pasted messages and emails. It needs your own free Gemini API key.
+          Google’s <b>Gemini</b> AI reads your timetable, syllabus, messages and emails. It needs your own free key.
         </div>
       </div>
 
@@ -118,39 +117,20 @@ export default function SmartImportSettings() {
         </label>
       )}
 
-      {/* Which reader finds deadlines in pasted messages and emails */}
-      <div className="smart-reader">
-        <span className="small-label">Read pasted messages with</span>
-        <div className="reader-choice" role="radiogroup" aria-label="Deadline reader">
-          <button
-            role="radio"
-            aria-checked={deadlineReader === 'standard'}
-            className={`reader-opt${deadlineReader === 'standard' ? ' on' : ''}`}
-            onClick={() => updateSettings({ deadlineReader: 'standard' })}
-          >
-            <b>Standard</b>
-            <span>Offline · fixed rules for dates and keywords</span>
-          </button>
-          <button
-            role="radio"
-            aria-checked={deadlineReader === 'smart'}
-            className={`reader-opt${deadlineReader === 'smart' ? ' on' : ''}`}
-            onClick={() => updateSettings({ deadlineReader: 'smart' })}
-            disabled={!saved}
-          >
-            <b>✨ Smart (AI)</b>
-            <span>Online · understands any wording, “next Friday”, several deadlines in one message</span>
-          </button>
+      {saved && (
+        <div className="msg" style={{ marginTop: 10 }}>
+          <b>Emails</b>: Gemini reads each new one once, also with the app closed. If the limit is reached, a simple reader fills in until Gemini can read them.
         </div>
-        {!saved && <div className="msg">Add a key below to use the Smart reader.</div>}
-        {saved && deadlineReader === 'smart' && (
-          <div className="msg">If Smart can’t run (no internet, limit reached) the Standard reader is used and you’re told.</div>
-        )}
-      </div>
-
-      <div className="msg" style={{ marginTop: 8 }}>
-        <b>Emails</b> are always read by Gemini once a key is saved: each new email once, also with the app closed. If the limit is reached, a simple reader fills in and Gemini reads them later.
-      </div>
+      )}
+      {saved && (
+        <label className="settings-row" style={{ paddingBottom: 0 }}>
+          <span className="grow"><b>Pasted messages</b></span>
+          <select className="settings-select" value={deadlineReader} onChange={(e) => updateSettings({ deadlineReader: e.target.value as 'smart' | 'standard' })}>
+            <option value="smart">Read by AI</option>
+            <option value="standard">Offline rules</option>
+          </select>
+        </label>
+      )}
 
       <button className="link-btn" style={{ marginTop: 10, paddingLeft: 0 }} onClick={() => setGuideOpen((o) => !o)}>
         {guideOpen ? 'Hide' : 'How do I get a Gemini API key?'}
@@ -195,13 +175,8 @@ export default function SmartImportSettings() {
       </button>
 
       <ul className="smart-notes msg">
-        <li>The free tier has daily limits — plenty for importing a timetable and a few syllabi.</li>
-        <li>
-          On the free tier Google may use what you upload to improve its products. Timetables and syllabi are fine; don’t
-          upload private documents. With Gmail connected, new emails (and your college’s attachments) are sent too.
-        </li>
-        <li>Keep the key private — anyone with it can use your limit. You can delete it any time in Google AI Studio.</li>
-        <li>The key is stored only on this phone and is not included in data exports.</li>
+        <li>Free, with daily limits. On the free tier Google may use what is sent to improve its products: your uploads and, with Gmail connected, new emails and your college’s attachments.</li>
+        <li>The key stays on this phone and is not in your exports. Don’t share it.</li>
       </ul>
     </div>
   )

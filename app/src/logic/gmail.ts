@@ -6,7 +6,7 @@
 // gmail.readonly scope and fed through the chosen deadline reader.
 // Fallback path: PasteDeadlineSheet (zero setup, works offline).
 
-import { extractDeadlines, type ExtractedDeadline } from './deadlines'
+import { type ExtractedDeadline } from './deadlines'
 import { readDeadlinesFromMessages, type DeadlineReader, type EmailFile, type EmailToRead } from './smartDeadlines'
 import { emailCategory } from './deadlineCategory'
 import { fromDate, todayStr } from './dates'
@@ -370,13 +370,6 @@ export async function fetchAttachments(m: InboxMessage): Promise<EmailFile[]> {
 export interface ParsedMessage {
   message: InboxMessage
   items: ExtractedDeadline[]
-}
-
-export function parseMessages(messages: InboxMessage[], subjects: Subject[]): ParsedMessage[] {
-  return messages.map((m) => ({
-    message: m,
-    items: extractDeadlines([m.subject, m.body].filter(Boolean).join('\n'), todayStr(), subjects),
-  })).filter((p) => p.items.length > 0)
 }
 
 /** Read emails for deadlines: by Gemini if `reader` is 'smart' (`readByAi` says
