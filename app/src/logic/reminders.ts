@@ -179,7 +179,26 @@ const enqueue = (job: () => Promise<void>): Promise<void> => (jobs = jobs.then(j
 /** What this session has scheduled: id → time and text. null = not known yet
  *  (app just started), so ask the OS and set everything again. */
 let scheduled: Map<number, { at: number; sig: string }> | null = null
+// What the next job has to do. Everything asked for before it starts is done by
+// that one job, clearing FIRST: as separate jobs, an edit made while another
+// sync was still queued had its new reminders set and then cancelled.
 let waiting: AppData | null = null
+let toClear = new Set<string>()
+let jobQueued = false
+function queueJob(): Promise<void> {
+  if (jobQueued) return jobs
+  jobQueued = true
+  return enqueue(async () => {
+    jobQueued = false
+    const ids = [...toClear].flatMap((d) => REMINDERS.map((r) => notifIdFor(d, r.stage)))
+    toClear = new Set()
+    const data = waiting
+    waiting = null
+    for (const id of ids) scheduled?.delete(id)
+    await cancelIds(ids)
+    if (data) await setReminders(data)
+  })
+}
 
 /** Make the phone's reminders match `data`: new or changed deadlines are
  *  (re)scheduled; ones that are done, deleted, archived or replaced by a
@@ -187,53 +206,48 @@ let waiting: AppData | null = null
  *  what is different. No-op on web. */
 export function syncDeadlineReminders(data: AppData): Promise<void> {
   if (!isNative()) return Promise.resolve()
-  const queued = waiting !== null
   waiting = data
-  if (queued) return jobs // the queued run will pick up this newer data
-  return enqueue(async () => {
-    const d = waiting!
-    waiting = null
-    const now = new Date()
-    const plan = plannedDeadlineReminders(d, now)
-    const wanted = new Map(plan.map((p) => [p.id, { at: p.at.getTime(), sig: `${p.at.getTime()}|${p.title}|${p.body}` }]))
-    const before = scheduled
-    scheduled = null // unknown again if anything below fails
-    if (before) {
-      // one that already went off stays readable in the notification shade
-      await cancelIds([...before].filter(([id, x]) => !wanted.has(id) && x.at > now.getTime()).map(([id]) => id))
-    } else {
-      const own = new Set(allDailyIds())
-      // 999_300… are "right now" notices about to be shown
-      await cancelIds((await pendingIds()).filter((id) => !wanted.has(id) && !own.has(id) && !(id >= 999_300 && id < 999_400)))
-    }
-    const todo = plan.filter((p) => before?.get(p.id)?.sig !== wanted.get(p.id)!.sig)
-    if (todo.length > 0) {
-      if (!(await ensureNativePermission())) return
-      await LocalNotifications.schedule({
-        notifications: todo.map((p) => ({
-          id: p.id,
-          title: p.title,
-          body: p.body,
-          largeBody: p.body, // long titles stay readable
-          // while idle: a sleeping phone would hold it back until it is next used
-          schedule: { at: p.at, allowWhileIdle: true },
-          smallIcon: 'ic_stat_icon_config_sample',
-        })),
-      })
-    }
-    scheduled = wanted
-  })
+  return queueJob()
+}
+
+async function setReminders(d: AppData): Promise<void> {
+  const now = new Date()
+  const plan = plannedDeadlineReminders(d, now)
+  const wanted = new Map(plan.map((p) => [p.id, { at: p.at.getTime(), sig: `${p.at.getTime()}|${p.title}|${p.body}` }]))
+  const before = scheduled
+  scheduled = null // unknown again if anything below fails
+  if (before) {
+    // one that already went off stays readable in the notification shade
+    await cancelIds([...before].filter(([id, x]) => !wanted.has(id) && x.at > now.getTime()).map(([id]) => id))
+  } else {
+    const own = new Set(allDailyIds())
+    // 999_300… are "right now" notices about to be shown
+    await cancelIds((await pendingIds()).filter((id) => !wanted.has(id) && !own.has(id) && !(id >= 999_300 && id < 999_400)))
+  }
+  const todo = plan.filter((p) => before?.get(p.id)?.sig !== wanted.get(p.id)!.sig)
+  if (todo.length > 0) {
+    if (!(await ensureNativePermission())) return
+    await LocalNotifications.schedule({
+      notifications: todo.map((p) => ({
+        id: p.id,
+        title: p.title,
+        body: p.body,
+        largeBody: p.body, // long titles stay readable
+        // while idle: a sleeping phone would hold it back until it is next used
+        schedule: { at: p.at, allowWhileIdle: true },
+        smallIcon: 'ic_stat_icon_config_sample',
+      })),
+    })
+  }
+  scheduled = wanted
 }
 
 /** Done, edited or deleted: cancel this deadline's reminders at once and take
  *  the ones already showing off the screen. */
 export function cancelDeadlineNotification(deadlineId: string): Promise<void> {
   if (!isNative()) return Promise.resolve()
-  return enqueue(async () => {
-    const ids = REMINDERS.map((r) => notifIdFor(deadlineId, r.stage))
-    for (const id of ids) scheduled?.delete(id)
-    await cancelIds(ids)
-  })
+  toClear.add(deadlineId)
+  return queueJob()
 }
 
 // ---------------- Daily notifications: evening nudge + tomorrow's plan ----------------

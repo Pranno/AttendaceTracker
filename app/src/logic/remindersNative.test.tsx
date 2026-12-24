@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 interface N { id: number; title: string; body: string; schedule: { at: Date; allowWhileIdle?: boolean } }
-const os = vi.hoisted(() => ({ pending: new Map<number, unknown>(), allowed: true, scheduleCalls: 0 }))
+const os = vi.hoisted(() => ({ pending: new Map<number, unknown>(), allowed: true, scheduleCalls: 0, slowMs: 0 }))
 vi.mock('@capacitor/core', async (orig) => {
   const m = await orig<typeof import('@capacitor/core')>()
   return { ...m, Capacitor: { ...m.Capacitor, isNativePlatform: () => true, getPlatform: () => 'android' } }
@@ -13,7 +13,7 @@ vi.mock('@capacitor/local-notifications', () => ({
     checkPermissions: async () => ({ display: os.allowed ? 'granted' : 'denied' }),
     getPending: async () => ({ notifications: [...os.pending.keys()].map((id) => ({ id })) }),
     cancel: async (o: { notifications: { id: number }[] }) => o.notifications.forEach((n) => os.pending.delete(n.id)),
-    schedule: async (o: { notifications: { id: number }[] }) => { os.scheduleCalls += 1; o.notifications.forEach((n) => os.pending.set(n.id, n)) },
+    schedule: async (o: { notifications: { id: number }[] }) => { os.scheduleCalls += 1; if (os.slowMs) await new Promise((r) => setTimeout(r, os.slowMs)); o.notifications.forEach((n) => os.pending.set(n.id, n)) },
   },
 }))
 import { EMPTY_DATA, type AppData } from '../data/model'
@@ -83,6 +83,18 @@ describe('each deadline is announced 8 times', () => {
     act(() => app.deleteDeadline('dl_1'))
     await settle()
     expect(armed('dl_1')).toHaveLength(0)
+  })
+  it('quick changes while the phone is still busy lose nothing', async () => {
+    os.slowMs = 5
+    for (let i = 0; i < 4; i++) {
+      act(() => app.addDeadline({ title: `New ${i}`, dueDate: `2027-02-1${i}`, time: `1${i}:00` }, `n${i}`))
+      act(() => app.updateDeadline(`n${i}`, { dueDate: `2027-02-2${i}` }))
+      act(() => app.updateDeadline('dl_1', { time: `0${i + 6}:00` }))
+    }
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)) })
+    os.slowMs = 0
+    expect([0, 1, 2, 3].map((i) => armed(`n${i}`).length)).toEqual([8, 8, 8, 8])
+    expect(times('dl_1')[7]).toBe('30/1 08:50')
   })
   it('changing one deadline does not set all the others again', async () => {
     act(() => app.addDeadline({ title: 'Other', dueDate: '2027-02-20' }, 'dl_2'))
