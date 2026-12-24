@@ -7,7 +7,7 @@
 // Fallback path: PasteDeadlineSheet (zero setup, works offline).
 
 import { extractDeadlines, type ExtractedDeadline } from './deadlines'
-import { readDeadlinesFromMessages, type DeadlineReader } from './smartDeadlines'
+import { readDeadlinesFromMessages, type DeadlineReader, type EmailFile, type EmailToRead } from './smartDeadlines'
 import { emailCategory } from './deadlineCategory'
 import { fromDate, todayStr } from './dates'
 import { clearEncrypted, decryptJson, encryptJson } from './tokenCrypto'
@@ -220,14 +220,17 @@ export interface InboxMessage {
   snippet: string
   body: string
   date: DateStr
+  /** PDFs and photos attached to it (not downloaded yet). */
+  attachments?: Attachment[]
 }
+export interface Attachment { id: string; name: string; mimeType: string; size: number }
 
 interface RawPart {
   mimeType?: string
   filename?: string
   headers?: { name?: string; value?: string }[]
   parts?: RawPart[]
-  body?: { data?: string }
+  body?: { data?: string; attachmentId?: string; size?: number }
 }
 
 function decodeB64url(data: string): string {
@@ -267,6 +270,20 @@ function walkParts(parts: RawPart[], out: { plain: string; html: string }): void
   }
 }
 
+const FILE_TYPES: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic' }
+/** The PDFs and photos worth reading — not logos and signature pictures. Same rule as GeminiReader.java. */
+function collectAttachments(parts: RawPart[], out: Attachment[]): void {
+  for (const p of parts) {
+    if (p.parts) collectAttachments(p.parts, out)
+    const mimeType = FILE_TYPES[(p.filename ?? '').split('.').pop()?.toLowerCase() ?? '']
+    const size = p.body?.size ?? 0
+    if (!p.filename || !p.body?.attachmentId || !mimeType || size > 5_000_000 || out.length >= 3) continue
+    const inline = p.headers?.some((h) => h.name?.toLowerCase() === 'content-disposition' && /^inline/i.test(h.value ?? ''))
+    if (mimeType.startsWith('image/') && (inline || size < 20_000)) continue
+    out.push({ id: p.body.attachmentId, name: p.filename, mimeType, size })
+  }
+}
+
 function parseMessage(msg: { id: string; snippet?: string; internalDate?: string; payload?: RawPart }): InboxMessage {
   const headers = msg.payload?.headers ?? []
   const get = (name: string) => headers.find((h) => h.name?.toLowerCase() === name)?.value ?? ''
@@ -277,6 +294,8 @@ function parseMessage(msg: { id: string; snippet?: string; internalDate?: string
     if (msg.payload.mimeType === 'text/html') found.html = raw
     else found.plain = raw
   }
+  const attachments: Attachment[] = []
+  collectAttachments(msg.payload?.parts ?? [], attachments)
   const body = found.plain.trim() ? found.plain : stripHtml(found.html)
   const ts = Number(msg.internalDate ?? Date.now())
   return {
@@ -286,6 +305,7 @@ function parseMessage(msg: { id: string; snippet?: string; internalDate?: string
     snippet: msg.snippet ?? '',
     body,
     date: fromDate(new Date(ts)),
+    ...(attachments.length ? { attachments } : {}),
   }
 }
 
@@ -329,6 +349,24 @@ export async function fetchInbox(max = 25, cfg = loadGmailConfig(), alsoIds: str
   return msgs.filter((m): m is InboxMessage => !!m)
 }
 
+/** Download an email's PDFs and photos. One that fails is left out. */
+export async function fetchAttachments(m: InboxMessage): Promise<EmailFile[]> {
+  if (!m.attachments?.length) return []
+  const token = useNativeGmail() ? await nativeToken() : await getFreshToken(loadGmailConfig()!)
+  const files = await Promise.all(
+    m.attachments.map(async (a): Promise<EmailFile | null> => {
+      try {
+        const res = await fetch(`${API_BASE}/messages/${m.id}/attachments/${a.id}`, { headers: { Authorization: `Bearer ${token}` } })
+        const data = res.ok ? ((await res.json()) as { data?: string }).data : undefined
+        return data ? { name: a.name, mimeType: a.mimeType, data: data.replace(/-/g, '+').replace(/_/g, '/') } : null
+      } catch {
+        return null
+      }
+    }),
+  )
+  return files.filter((f): f is EmailFile => !!f)
+}
+
 export interface ParsedMessage {
   message: InboxMessage
   items: ExtractedDeadline[]
@@ -341,23 +379,23 @@ export function parseMessages(messages: InboxMessage[], subjects: Subject[]): Pa
   })).filter((p) => p.items.length > 0)
 }
 
-/** Same as parseMessages, with the reader chosen in Settings (Smart reads
- *  all the emails in one Gemini request; falls back to Standard). */
+/** Read emails for deadlines: by Gemini if `reader` is 'smart' (`readByAi` says
+ *  which it managed), else by the Standard reader. `wantFiles`: whose PDFs and
+ *  photos to read along. */
 export async function parseMessagesWith(
   messages: InboxMessage[],
   subjects: Subject[],
   reader: DeadlineReader,
-): Promise<{ parsed: ParsedMessage[]; reader: DeadlineReader; fallbackReason?: string }> {
-  const res = await readDeadlinesFromMessages(
-    messages.map((m) => ({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n'), date: m.date, from: m.from })),
-    todayStr(),
-    subjects,
-    reader,
-  )
-  const parsed = messages
-    .map((m) => ({ message: m, items: res.byId.get(m.id) ?? [] }))
-    .filter((p) => p.items.length > 0)
-  return { parsed, reader: res.reader, fallbackReason: res.fallbackReason }
+  wantFiles: (m: InboxMessage) => boolean = () => false,
+): Promise<{ parsed: ParsedMessage[]; reader: DeadlineReader; readByAi: Set<string>; fallbackReason?: string }> {
+  const toRead: EmailToRead[] = []
+  for (const m of messages) {
+    const files = reader === 'smart' && wantFiles(m) ? await fetchAttachments(m) : []
+    toRead.push({ id: m.id, text: [m.subject, m.body].filter(Boolean).join('\n'), date: m.date, from: m.from, ...(files.length ? { files } : {}) })
+  }
+  const res = await readDeadlinesFromMessages(toRead, todayStr(), subjects, reader)
+  const parsed = messages.map((m) => ({ message: m, items: res.byId.get(m.id) ?? [] })).filter((p) => p.items.length > 0)
+  return { parsed, reader: res.reader, readByAi: res.readByAi, fallbackReason: res.fallbackReason }
 }
 
 /** Turn parsed hits into pending Suggestions (dedup by gmail message id, I3). */

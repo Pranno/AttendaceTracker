@@ -87,7 +87,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
       try {
         const who = await nativeSignIn()
         await refreshAuthState()
-        void syncBackgroundEmailCheck(data.settings) // start the hourly check
+        void syncBackgroundEmailCheck(data.settings, data.subjects) // start the hourly check
         setNote(`Gmail connected (${who}).`)
         setBusy(false)
         await doFetch()
@@ -119,14 +119,14 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
     setError(null)
     setNote(null)
     try {
-      const { checked, fresh, autoAdded, reader, fallbackReason } = await checkEmailForDeadlines(() => latest.current.data, emailApiOf(app), { notify: true })
+      const { checked, fresh, autoAdded, reader, fallbackReason, waitingForAi } = await checkEmailForDeadlines(() => latest.current.data, emailApiOf(app), { notify: true })
       const how = reader === 'smart' ? ' (read by Smart AI)' : ''
       const review = fresh.length - autoAdded.length
       setNote(
         (fresh.length > 0
           ? `Checked ${checked} recent emails${how} — ${autoAdded.length ? `${autoAdded.length} added automatically, ` : ''}${review} to review.`
           : `Checked ${checked} recent emails${how} — nothing new with a date in it.`) +
-          (fallbackReason ? ` Smart reader unavailable (${fallbackReason}) — used the Standard reader.` : ''),
+          (waitingForAi ? ` AI couldn’t read ${waitingForAi} of them yet (${fallbackReason ?? 'not available'}), so the simple reader was used. AI reads ${waitingForAi === 1 ? 'it' : 'them'} at a later check.` : ''),
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reach Gmail.')
@@ -137,7 +137,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
 
   async function handleDisconnect() {
     await disconnect()
-    void syncBackgroundEmailCheck(data.settings) // …and stop the hourly check
+    void syncBackgroundEmailCheck(data.settings, data.subjects) // …and stop the hourly check
     setNote('Gmail disconnected.')
     void refreshAuthState()
   }

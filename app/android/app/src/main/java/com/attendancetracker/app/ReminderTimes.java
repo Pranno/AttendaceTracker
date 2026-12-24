@@ -48,6 +48,11 @@ final class ReminderTimes {
         return "dl_sug_" + messageId + "_bg";
     }
 
+    /** … and for the n-th deadline Gemini found in it. */
+    static String deadlineId(String messageId, int n) {
+        return "dl_sug_" + messageId + "_bga" + n;
+    }
+
     /** "30 Jan, 5:00 PM" / "30 Jan · finish by 29 Jan, 11:59 PM" */
     static String dueText(String date, String time) {
         Calendar c = at(date, "12:00");

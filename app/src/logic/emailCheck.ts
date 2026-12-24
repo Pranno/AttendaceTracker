@@ -9,15 +9,18 @@
 //  • only one check runs at a time (two at once added everything twice)
 //  • dates that are already over are ignored
 //  • an email is dealt with once: deleting, dismissing or undoing sticks
-//  • an email the background check added is still read in full here, because
-//    the background check only takes its first date
+//  • Gemini reads every email exactly once, when it is new — here or in the
+//    background check, which hands its answers over. Only while Gemini can't be
+//    used (limit, no internet) the simple reader stands in; its finds are marked
+//    `rough`, and Gemini's answer replaces them at a later check
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
-import { backgroundNotifiedIds, backgroundPendingCount, noteAppCheck, takeBackgroundAdded, type BackgroundStatus } from './gmailNative'
-import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
+import { backgroundNotifiedIds, backgroundPendingCount, noteAppCheck, takeBackgroundAdded, type BackgroundRead, type BackgroundStatus } from './gmailNative'
+import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions, type ParsedMessage } from './gmail'
 import { dueText, isOver } from './due'
 import { cancelDeadlineNotification, notifyNow } from './reminders'
-import { deadlineReaderOf } from './smartDeadlines'
+import { emailReader, fromEmailAnswer } from './smartDeadlines'
+import { todayStr } from './dates'
 import { findSameDeadline, type Match } from './sameDeadline'
 import { AUTO_ADD_DEFAULT, categorize, collegeDomain as collegeDomainFor, emailCategory, fromCollege } from './deadlineCategory'
 
@@ -80,6 +83,8 @@ export interface EmailCheckResult {
   autoAdded: Suggestion[]
   reader: 'standard' | 'smart'
   fallbackReason?: string
+  /** new emails Gemini couldn't read yet; it gets them at the next check */
+  waitingForAi: number
 }
 
 /** "Lab report (due 25 Nov), Hackathon registration (due 28 Nov) +1 more" */
@@ -177,16 +182,163 @@ export function shouldAutoAdd(s: Suggestion, settings: AppData['settings'], coll
   return true
 }
 
-/** Move deadlines the hourly background check added (app closed) into the
- *  app's deadlines; returns the data as it is afterwards. */
+/** The store, plus a copy of the data that already has the changes made through
+ *  it (React applies them later, the rest of a check needs them now). */
+interface Working { data: AppData; api: Required<EmailApi> }
+function workingCopy(data: AppData, api: EmailApi): Working {
+  const w: Working = {
+    data,
+    api: {
+      addSuggestions(s) { api.addSuggestions(s); w.data = { ...w.data, suggestions: [...w.data.suggestions, ...s] } },
+      addDeadline(d, id) {
+        api.addDeadline(d, id)
+        w.data = { ...w.data, deadlines: [...w.data.deadlines, { reminderDates: [], tentative: false, ...d, done: false, id: id ?? '' }] }
+      },
+      updateSuggestions(p) {
+        api.updateSuggestions?.(p)
+        w.data = { ...w.data, suggestions: w.data.suggestions.map((x) => (p.has(x.id) ? { ...x, ...p.get(x.id) } : x)) }
+      },
+      dropSuggestions(ids) { api.dropSuggestions?.(ids); w.data = { ...w.data, suggestions: w.data.suggestions.filter((x) => !ids.includes(x.id)) } },
+      deleteDeadline(id) { api.deleteDeadline?.(id); w.data = { ...w.data, deadlines: w.data.deadlines.filter((x) => x.id !== id) } },
+      updateDeadline(id, patch) {
+        api.updateDeadline?.(id, patch)
+        w.data = { ...w.data, deadlines: w.data.deadlines.map((x) => (x.id === id ? { ...x, ...patch } : x)) }
+      },
+      markEmailsRead(ids) { api.markEmailsRead?.(ids); w.data = { ...w.data, readEmailIds: [...(w.data.readEmailIds ?? []), ...ids] } },
+    },
+  }
+  return w
+}
+
+/** Emails with suggestions that still need a proper reading: found by the simple
+ *  reader while Gemini couldn't be used, or by the background check without
+ *  Gemini (which takes only the first date). */
+function roughlyRead(data: AppData): Map<string, Suggestion[]> {
+  const done = new Set(data.readEmailIds ?? [])
+  const out = new Map<string, Suggestion[]>()
+  for (const s of data.suggestions) {
+    if (!s.messageId || done.has(s.messageId) || !(s.rough || isBackgroundAdd(s))) continue
+    out.set(s.messageId, [...(out.get(s.messageId) ?? []), s])
+  }
+  return out
+}
+/** Added by the background check with the simple reader. */
+const isBackgroundAdd = (s: Suggestion) => s.id.endsWith('_bg')
+
+/** Try to add a suggestion to the deadlines; returns what it became. */
+function tryAdd(w: Working, s: Suggestion, domain: string | null): Suggestion {
+  if (!shouldAutoAdd(s, w.data.settings, domain)) return s
+  const match = matchOf(w.data, s)
+  if (match?.kind === 'same') {
+    // a repeat or reminder; at most it adds the time that was missing
+    if (s.time && !match.deadline.time && !match.deadline.done) w.api.updateDeadline(match.deadline.id, { time: s.time })
+    return { ...s, status: 'added' }
+  }
+  if (match?.kind === 'moved') return s // a new date for one you have: you confirm it
+  const id = `dl_${s.id}`
+  w.api.addDeadline({ title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, sourceText: s.sourceSnippet }, id)
+  return { ...s, status: 'added', autoDeadlineId: id }
+}
+
+interface Reading {
+  /** every email that was read, also those without a date */
+  ids: string[]
+  parsed: ParsedMessage[]
+  /** the ones Gemini read */
+  byAi: Set<string>
+  /** Gemini should have read them (there is a key) */
+  aiWanted: boolean
+}
+
+/** Turn a reading of emails into deadlines and suggestions. */
+function settle(w: Working, reading: Reading, domain: string | null): Suggestion[] {
+  const { parsed, byAi, aiWanted } = reading
+  const rough = roughlyRead(w.data)
+  // Dates that are already over are nothing to act on.
+  const current = parsed.map((p) => ({ ...p, items: p.items.filter((i) => !isOver(i)) })).filter((p) => p.items.length > 0)
+  let fresh = toSuggestions(current, w.data.suggestions.filter((s) => !rough.has(s.messageId ?? '')), w.data.subjects).map((s) => ({
+    ...s,
+    // ids of their own, so they can't clash with the rough ones they replace
+    ...(rough.has(s.messageId!) ? { id: s.id.replace(/_(\d+)$/, '_v$1') } : {}),
+    ...(aiWanted && !byAi.has(s.messageId!) ? { rough: true } : {}),
+  }))
+
+  // An email that was only read roughly before: the better reading replaces that,
+  // except where the user already did something with it.
+  for (const id of reading.ids) {
+    const before = rough.get(id)
+    if (!before) continue
+    const ai = byAi.has(id)
+    if (!ai && before.some((s) => s.rough)) {
+      fresh = fresh.filter((s) => s.messageId !== id) // the simple reader again: nothing new
+      continue
+    }
+    const p = parsed.find((x) => x.message.id === id)
+    if (!p && !ai) continue // the simple reader finds nothing: keep what there is
+    const mine = fresh.filter((s) => s.messageId === id)
+    for (const old of before) {
+      const dl = w.data.deadlines.find((d) => d.id === old.autoDeadlineId)
+      const untouched = !!dl && !dl.done && dl.title === old.title && dl.dueDate === old.date
+      // older versions turned "was held on 5 Nov" into 5 Nov of NEXT year
+      const wasPast = !!p && mine.length === 0 && p.items.some((i) => i.dueDate.slice(5) === old.date?.slice(5))
+      if (untouched && (ai || wasPast || mine.length > 0)) {
+        w.api.deleteDeadline(dl.id)
+        // Gemini sees no deadline in it at all: you were told it was added, so it waits for you to decide
+        if (!p) w.api.updateSuggestions(new Map([[old.id, { status: 'new', category: 'other', autoDeadlineId: undefined, rough: undefined }]]))
+        else w.api.dropSuggestions([old.id])
+      } else if (old.status === 'new' && !old.undone && (ai || mine.length > 0)) {
+        w.api.dropSuggestions([old.id])
+      } else {
+        // edited, ticked off, deleted, dismissed or undone: leave that one alone, only take the other dates
+        fresh = fresh.filter((s) => s.messageId !== id || s.date !== old.date)
+      }
+    }
+  }
+
+  const final = fresh.map((s) => tryAdd(w, s, domain))
+  w.api.addSuggestions(final)
+  // Dealt with, never to be read again: what Gemini read, and without a key what
+  // the simple reader found something in. What Gemini still has to read stays open.
+  const found = new Set(parsed.map((p) => p.message.id))
+  w.api.markEmailsRead(reading.ids.filter((id) => byAi.has(id) || (!aiWanted && found.has(id))))
+  return final
+}
+
+const domainOf = async (data: AppData) => collegeDomainFor(data.settings, await connectedEmail().catch(() => null))
+
+/** Take over what the hourly background check found while the app was closed;
+ *  returns the data as it is afterwards. */
 export async function importBackgroundAdds(data: AppData, api: EmailApi): Promise<AppData> {
   const items = await takeBackgroundAdded()
   if (!items.length) return data
-  const seen = new Set([...data.suggestions.map((s) => s.messageId), ...(data.readEmailIds ?? [])].filter(Boolean))
+  const w = workingCopy(data, api)
+
+  // Gemini's answers: treated exactly as if the app had asked, without asking again
+  const answers = items.filter((x): x is BackgroundRead => 'ai' in x)
+  if (answers.length) {
+    const done = new Set([...(data.readEmailIds ?? [])])
+    const rough = roughlyRead(data)
+    const known = new Set(data.suggestions.map((s) => s.messageId))
+    const today = todayStr()
+    const parsed: ParsedMessage[] = []
+    const ids: string[] = []
+    for (const a of answers) {
+      // the app's own reminders take over from the ones the background check set
+      a.deadlines.forEach((_, i) => void cancelDeadlineNotification(`dl_sug_${a.messageId}_bga${i}`))
+      if (done.has(a.messageId) || ids.includes(a.messageId) || (known.has(a.messageId) && !rough.has(a.messageId))) continue
+      ids.push(a.messageId)
+      const email = { id: a.messageId, text: [a.subject, a.body].filter(Boolean).join('\n'), date: a.date, files: a.files ? [{ name: '', mimeType: '', data: '' }] : undefined }
+      const got = fromEmailAnswer(a.deadlines, email, data.subjects, today)
+      if (got.length) parsed.push({ message: { id: a.messageId, subject: a.subject, from: a.from, snippet: a.snippet, body: a.body, date: a.date }, items: got })
+    }
+    settle(w, { ids, parsed, byAi: new Set(ids), aiWanted: true }, await domainOf(data))
+  }
+
+  // Finds of the simple reader (no Gemini key, or Gemini couldn't be used)
+  const seen = new Set([...w.data.suggestions.map((s) => s.messageId), ...(w.data.readEmailIds ?? [])].filter(Boolean))
   const sugs: Suggestion[] = []
-  const deadlines = [...data.deadlines]
   for (const it of items) {
-    if (seen.has(it.messageId)) continue
+    if ('ai' in it || seen.has(it.messageId)) continue
     seen.add(it.messageId)
     const sug: Suggestion = {
       id: `sug_${it.messageId}_bg`,
@@ -201,22 +353,18 @@ export async function importBackgroundAdds(data: AppData, api: EmailApi): Promis
       category: categorize(it.title, it.snippet),
       status: 'added',
     }
-    if (matchOf({ subjects: data.subjects, deadlines }, sug)?.kind !== 'same') {
+    if (matchOf(w.data, sug)?.kind !== 'same') {
       const id = `dl_${sug.id}`
-      api.addDeadline({ title: it.title, dueDate: it.dueDate, time: sug.time, sourceText: sug.sourceSnippet }, id)
+      w.api.addDeadline({ title: it.title, dueDate: it.dueDate, time: sug.time, sourceText: sug.sourceSnippet }, id)
       sug.autoDeadlineId = id
-      deadlines.push({ id, title: it.title, dueDate: it.dueDate, done: false, tentative: false, reminderDates: [] } as unknown as Deadline)
     } else {
       void cancelDeadlineNotification(`dl_${sug.id}`) // already have it: drop the reminders the background check set
     }
     sugs.push(sug)
   }
-  api.addSuggestions(sugs)
-  return { ...data, suggestions: [...data.suggestions, ...sugs], deadlines }
+  if (sugs.length) w.api.addSuggestions(sugs)
+  return w.data
 }
-
-/** Added by the background check, so only its first date is known so far. */
-const isBackgroundAdd = (s: Suggestion) => s.id.endsWith('_bg') && !!s.messageId
 
 /** The check that is running right now, if any. */
 let running: Promise<EmailCheckResult | null> | null = null
@@ -241,86 +389,33 @@ export async function checkEmailForDeadlines(src: DataSource, api: EmailApi, opt
   return exclusive(() => runCheck(read(src), api, opts))
 }
 
-async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }): Promise<EmailCheckResult> {
-  data = await importBackgroundAdds(data, api)
-  const readIds = new Set(data.readEmailIds ?? [])
-  // emails the background check added a deadline from: read them in full once
-  const half = new Map(data.suggestions.filter((s) => isBackgroundAdd(s) && !readIds.has(s.messageId!)).map((s) => [s.messageId!, s]))
-  const msgs = await fetchInbox(25, undefined, [...half.keys()].slice(-20))
-  // only emails not seen before are read (saves the Smart reader's free limit)
-  const seenIds = new Set([...data.suggestions.map((s) => s.messageId), ...readIds].filter(Boolean))
-  const unseen = msgs.filter((m) => half.has(m.id) || !seenIds.has(m.id))
-  const { parsed, reader, fallbackReason } = await parseMessagesWith(unseen, data.subjects, deadlineReaderOf(data.settings))
-  const domain = collegeDomainFor(data.settings, await connectedEmail().catch(() => null))
-
-  // Dates that are already over are nothing to act on.
-  const current = parsed
-    .map((p) => ({ ...p, items: p.items.filter((i) => !isOver(i)) }))
-    .filter((p) => p.items.length > 0)
-  let fresh = toSuggestions(current, data.suggestions.filter((s) => !half.has(s.messageId ?? '')), data.subjects)
-
-  // Settle what the background check added against the full reading.
-  const gone = new Set<string>() // deadline ids removed here
-  for (const [messageId, bg] of half) {
-    const p = parsed.find((x) => x.message.id === messageId)
-    if (!p) continue
-    const dl = data.deadlines.find((d) => d.id === bg.autoDeadlineId)
-    const untouched = !!dl && !dl.done && dl.title === bg.title && dl.dueDate === bg.date
-    const mine = fresh.filter((s) => s.messageId === messageId)
-    // older versions turned "was held on 5 Nov" into 5 Nov of NEXT year
-    const wasPast = mine.length === 0 && p.items.some((i) => i.dueDate.slice(5) === bg.date?.slice(5))
-    if (untouched && (wasPast || mine.length > 0)) {
-      // Replace the rough one by the properly read ones (right title, subject, every
-      // date). If it turns out to be a scholarship or the like, it goes to review.
-      gone.add(dl.id)
-      api.deleteDeadline?.(dl.id)
-      api.dropSuggestions?.([bg.id])
-    } else {
-      // edited, ticked off, deleted or undone by the user: leave that one alone, only take the other dates
-      fresh = fresh.filter((s) => s.messageId !== messageId || s.date !== bg.date)
-    }
-  }
-
-  const autoAdded: Suggestion[] = []
-  // what is in the list, growing as this check adds to it
-  const have: Pick<AppData, 'deadlines' | 'subjects'> = { subjects: data.subjects, deadlines: data.deadlines.filter((d) => !gone.has(d.id)) }
-  const tryAdd = (s: Suggestion): Suggestion => {
-    if (!shouldAutoAdd(s, data.settings, domain)) return s
-    const match = matchOf(have, s)
-    if (match?.kind === 'same') {
-      // a repeat or reminder; at most it adds the time that was missing
-      if (s.time && !match.deadline.time && !match.deadline.done) {
-        api.updateDeadline?.(match.deadline.id, { time: s.time })
-        have.deadlines = have.deadlines.map((d) => (d.id === match.deadline.id ? { ...d, time: s.time } : d))
-      }
-      return { ...s, status: 'added' as const }
-    }
-    if (match?.kind === 'moved') return s // a new date for one you have: you confirm it
-    const id = `dl_${s.id}`
-    api.addDeadline({ title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, sourceText: s.sourceSnippet }, id)
-    have.deadlines.push({ id, title: s.title, dueDate: s.date!, time: s.time, subjectId: s.subjectId, done: false, tentative: false, reminderDates: [] })
-    const added = { ...s, status: 'added' as const, autoDeadlineId: id }
-    autoAdded.push(added)
-    return added
-  }
-  const final = fresh.map(tryAdd)
-  api.addSuggestions(final)
-  // Dealt with: every email a date was found in, and — when Smart read them —
-  // the ones without any (asking Gemini about them every hour used up its free limit).
-  const found = new Set(parsed.map((p) => p.message.id))
-  api.markEmailsRead?.(unseen.filter((m) => found.has(m.id) || reader === 'smart').map((m) => m.id))
+async function runCheck(data: AppData, store: EmailApi, opts: { notify?: boolean }): Promise<EmailCheckResult> {
+  const w = workingCopy(await importBackgroundAdds(data, store), store)
+  const rough = roughlyRead(w.data)
+  const msgs = await fetchInbox(25, undefined, [...rough.keys()].slice(-20))
+  // only emails that weren't read before
+  const seenIds = new Set([...w.data.suggestions.map((s) => s.messageId), ...(w.data.readEmailIds ?? [])].filter(Boolean))
+  const unseen = msgs.filter((m) => rough.has(m.id) || !seenIds.has(m.id))
+  const want = emailReader()
+  const domain = await domainOf(w.data)
+  const withFiles = w.data.settings.emailAttachments !== false
+  const { parsed, reader, readByAi, fallbackReason } = await parseMessagesWith(unseen, w.data.subjects, want, (m) => withFiles && fromCollege(m.from, domain))
+  const waitingFor = w.data.suggestions // the ones from before this check
+  const final = settle(w, { ids: unseen.map((m) => m.id), parsed, byAi: readByAi, aiWanted: want === 'smart' }, domain)
+  const autoAdded = final.filter((s) => s.autoDeadlineId)
 
   // suggestions an earlier fetch left waiting that now qualify
-  if (api.updateSuggestions) {
-    const patch = new Map<string, Partial<Suggestion>>()
-    for (const old of data.suggestions) {
-      if (old.status !== 'new' || old.cameFrom !== 'gmail') continue
-      const withCat = { ...old, category: emailCategory(old.category, { title: old.title, line: old.sourceSnippet }) }
-      const r = tryAdd(withCat)
-      if (r.status !== 'new' || r.category !== old.category) patch.set(old.id, { status: r.status, category: r.category, autoDeadlineId: r.autoDeadlineId })
-    }
-    if (patch.size) api.updateSuggestions(patch)
+  const patch = new Map<string, Partial<Suggestion>>()
+  for (const { id } of waitingFor) {
+    const old = w.data.suggestions.find((s) => s.id === id)
+    if (old?.status !== 'new' || old.cameFrom !== 'gmail') continue
+    const withCat = { ...old, category: emailCategory(old.category, { title: old.title, line: old.sourceSnippet }) }
+    const now = tryAdd(w, withCat, domain)
+    if (now.autoDeadlineId) autoAdded.push(now)
+    if (now.status !== 'new' || now.category !== old.category) patch.set(old.id, { status: now.status, category: now.category, autoDeadlineId: now.autoDeadlineId })
   }
+  if (patch.size) w.api.updateSuggestions(patch)
+  const waitingForAi = want === 'smart' ? unseen.filter((m) => !readByAi.has(m.id)).length : 0
 
   // one notification per email: skip emails already told about (here or by the background check)
   const notified = loadNotified()
@@ -355,9 +450,14 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
   } catch {
     /* ignore */
   }
-  await noteAppCheck(msgs.map((m) => m.id))
-  saveStatus({ at: Date.now(), ok: true, text: `checked ${msgs.length} emails — ${autoAdded.length} added, ${toReview.length} to review` })
-  return { checked: msgs.length, fresh: final, autoAdded, reader, fallbackReason }
+  await noteAppCheck(msgs.map((m) => m.id), unseen.filter((m) => want === 'smart' && !readByAi.has(m.id)).map((m) => m.id))
+  saveStatus({
+    at: Date.now(),
+    ok: true,
+    text: `${readByAi.size ? `AI read ${readByAi.size} new email${readByAi.size === 1 ? '' : 's'}` : 'no new emails'} — ${autoAdded.length} added, ${toReview.length} to review${waitingForAi ? `. ${waitingForAi} waiting for AI (${fallbackReason ?? 'not available'})` : ''}`
+      .replace(/^no new emails/, want === 'smart' ? (waitingForAi ? 'simple reader used' : 'no new emails') : `checked ${msgs.length} emails`),
+  })
+  return { checked: msgs.length, fresh: final, autoAdded, reader, fallbackReason, waitingForAi }
 }
 
 /** App start / back to the front: check Gmail if connected and not checked in

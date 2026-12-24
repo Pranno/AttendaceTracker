@@ -3,8 +3,10 @@
 // Services hands out Gmail read-only tokens — no client ID, no redirect.
 
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import type { AppSettings } from '../data/model'
-import { TASK_RE } from './deadlines'
+import type { AppSettings, DateStr } from '../data/model'
+import { getGeminiKey, getGeminiModel } from './gemini'
+import { EMAIL_SCHEMA, emailPrompt, type RawItem } from './smartDeadlines'
+import { TASK_RE, type SubjectRef } from './deadlines'
 import { HOLIDAY_RE } from './holidays'
 import { AUTO_ADD_DEFAULT, EXCLUDE_PATTERN, collegeDomain, collegeSenderPattern, importantSubjectPattern } from './deadlineCategory'
 
@@ -91,19 +93,34 @@ export interface BackgroundStatus {
 }
 
 interface BackgroundPlugin {
-  noteAppCheck(o: { ids: string[] }): Promise<void>
+  noteAppCheck(o: { ids: string[]; waiting: string[] }): Promise<void>
   backgroundStatus(): Promise<BackgroundStatus>
   allowBackground(): Promise<BackgroundStatus>
   openAppSettings(): Promise<BackgroundStatus>
-  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; sender: string; exclude: string; holiday: string; task: string; dayTime: string }): Promise<void>
+  scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; sender: string; exclude: string; holiday: string; task: string; dayTime: string; ai: string }): Promise<void>
   takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
   pendingCount(): Promise<{ count: number }>
 }
 const GmailBg = registerPlugin<BackgroundPlugin>('GmailAuth')
 
+/** Everything the background check needs to ask Gemini the same way the app does
+ *  (GeminiReader.java); '' without a key. */
+export function backgroundAi(settings: AppSettings, subjects: SubjectRef[]): string {
+  const key = getGeminiKey()
+  if (!key) return ''
+  return JSON.stringify({
+    key,
+    model: getGeminiModel(),
+    prompt: emailPrompt('{{TODAY}}', subjects),
+    schema: EMAIL_SCHEMA,
+    categories: settings.emailAutoAdd === false ? [] : settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT,
+    attachments: settings.emailAttachments !== false,
+  })
+}
+
 /** Android: keep the hourly background check of college email in step with Settings. */
-export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<void> {
+export async function syncBackgroundEmailCheck(settings: AppSettings, subjects: SubjectRef[] = []): Promise<void> {
   if (!useNativeGmail()) return
   let st: { connected: boolean; email: string | null }
   try {
@@ -114,13 +131,14 @@ export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<v
   const enabled = st.connected && settings.emailBackgroundCheck !== false
   const sender = settings.emailCollegeOnly !== false ? collegeSenderPattern(collegeDomain(settings, st.email)) : ''
   const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
-  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, sender, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}`, dayTime: settings.notificationTime ?? '18:00' }).catch(() => {})
+  await GmailBg.scheduleBackgroundCheck({ enabled, pattern, sender, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}`, dayTime: settings.notificationTime ?? '18:00', ai: backgroundAi(settings, subjects) }).catch(() => {})
 }
 
-/** Tell the background check which emails the app just read, so it doesn't report them again. */
-export async function noteAppCheck(ids: string[]): Promise<void> {
+/** Tell the background check which emails the app just read, so it neither reports
+ *  nor sends them to Gemini again. `waiting`: Gemini couldn't read these yet. */
+export async function noteAppCheck(ids: string[], waiting: string[] = []): Promise<void> {
   if (!useNativeGmail()) return
-  await GmailBg.noteAppCheck({ ids }).catch(() => {})
+  await GmailBg.noteAppCheck({ ids, waiting }).catch(() => {})
 }
 
 export async function backgroundStatus(): Promise<BackgroundStatus | null> {
@@ -159,12 +177,26 @@ export async function backgroundPendingCount(): Promise<number> {
 }
 
 export interface BackgroundAdded { messageId: string; title: string; dueDate: string; dueTime?: string; from: string; snippet: string }
-/** Deadlines the hourly background check added while the app was closed. */
-export async function takeBackgroundAdded(): Promise<BackgroundAdded[]> {
+/** An email Gemini read during the background check, with its answer. */
+export interface BackgroundRead {
+  ai: true
+  messageId: string
+  subject: string
+  from: string
+  /** day it was sent */
+  date: DateStr
+  snippet: string
+  body: string
+  /** a PDF or photo was read along */
+  files?: boolean
+  deadlines: RawItem[]
+}
+/** What the hourly background check found while the app was closed. */
+export async function takeBackgroundAdded(): Promise<(BackgroundAdded | BackgroundRead)[]> {
   if (!useNativeGmail()) return []
   try {
     const r = await GmailBg.takeAdded()
-    return JSON.parse(r.items || '[]') as BackgroundAdded[]
+    return JSON.parse(r.items || '[]') as (BackgroundAdded | BackgroundRead)[]
   } catch {
     return []
   }

@@ -602,7 +602,7 @@ export default function Settings() {
       </Group>
 
       <Group id="smart" icon="✨" title="Smart import (AI)"
-        summary={`${hasGeminiKey() ? 'Gemini key added' : 'No Gemini key yet'} · deadlines read by ${s.deadlineReader === 'smart' && hasGeminiKey() ? 'Smart AI' : 'Standard'}`}>
+        summary={`${hasGeminiKey() ? 'Gemini key added' : 'No Gemini key yet'} · deadlines read by ${deadlineReaderOf(s) === 'smart' ? 'Smart AI' : 'Standard'}`}>
         <SmartImportSettings />
 
 
@@ -620,7 +620,7 @@ export default function Settings() {
 
           <div className="settings-sub">Automatic email check</div>
         <div className="card">
-          <div className="msg">Gmail is checked every hour — in the background on Android, and when you open the app. Deadlines in the ticked kinds are added straight away; everything else (scholarships, internships, competitions…) waits above for you to add.</div>
+          <div className="msg">{hasGeminiKey() ? 'Gemini reads each new email once.' : 'Add a Gemini key (Smart import) and AI reads your emails; until then a simple reader does.'} Gmail is checked every hour — in the background on Android, and when you open the app. Deadlines in the ticked kinds are added straight away; everything else (scholarships, internships, competitions…) waits above for you to add.</div>
           <label className="row spread"><b>Add important deadlines automatically</b>
             <Toggle checked={s.emailAutoAdd !== false} onChange={(v) => updateSettings({ emailAutoAdd: v })} label="Auto-add" /></label>
           {(Object.keys(CATEGORY_LABEL) as DeadlineCategory[]).filter((c) => c !== 'other').map((c) => {
@@ -642,6 +642,8 @@ export default function Settings() {
                 onChange={(e) => updateSettings({ emailCollegeDomain: e.target.value })} />
             </label>
           )}
+          <label className="row spread"><span><b>Read attached PDFs and photos</b><div className="msg">Of your college’s emails, by Gemini (needs your Gemini key). They are sent to Google together with the email.</div></span>
+            <Toggle checked={s.emailAttachments !== false} onChange={(v) => updateSettings({ emailAttachments: v })} label="Read attachments" /></label>
           <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: about every hour, even with the app closed — adds important deadlines and tells you how many new emails need review.</div></span>
             <Toggle checked={s.emailBackgroundCheck !== false} onChange={(v) => updateSettings({ emailBackgroundCheck: v })} label="Background check" /></label>
         </div>

@@ -48,6 +48,24 @@ public class GmailAuthPlugin extends Plugin {
     static final String GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    /** The app is on screen: it checks email itself, the background check stays out of it. */
+    static volatile boolean inFront;
+
+    @Override
+    protected void handleOnResume() {
+        inFront = true;
+    }
+
+    @Override
+    protected void handleOnPause() {
+        inFront = false;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        inFront = false;
+    }
+
     private GoogleSignInClient client() {
         GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
@@ -142,6 +160,7 @@ public class GmailAuthPlugin extends Plugin {
             .putString(GmailCheck.KEY_EXCLUDE, exclude == null ? "" : exclude)
             .putString(GmailCheck.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheck.KEY_TASK, task == null ? "" : task)
             .putString(GmailCheck.KEY_DAY_TIME, call.getString("dayTime", "18:00")).apply();
+        getContext().getSharedPreferences(GmailCheck.AI_PREFS, Context.MODE_PRIVATE).edit().putString("config", call.getString("ai", "")).apply();
         if (enabled) EmailCheckAlarm.start(getContext());
         else EmailCheckAlarm.stop(getContext());
         call.resolve();
@@ -158,6 +177,12 @@ public class GmailAuthPlugin extends Plugin {
         synchronized (GmailCheck.STORE) {
             android.content.SharedPreferences.Editor ed = prefs.edit();
             GmailCheck.addNotified(prefs, ids, ed);
+            // Gemini has read these, except the ones it couldn't
+            java.util.Set<String> waiting = new java.util.HashSet<>(prefs.getStringSet(GmailCheck.KEY_AI_WAITING, new java.util.HashSet<>()));
+            waiting.removeAll(ids);
+            com.getcapacitor.JSArray later = call.getArray("waiting", new com.getcapacitor.JSArray());
+            for (int i = 0; i < later.length(); i++) waiting.add(later.optString(i));
+            ed.putStringSet(GmailCheck.KEY_AI_WAITING, waiting);
             ed.apply();
         }
         GmailCheck.noteSuccess(prefs, "app", "");
@@ -242,15 +267,29 @@ public class GmailAuthPlugin extends Plugin {
     /** Deadlines the background check added while the app was closed; cleared once handed over. */
     @PluginMethod
     public void takeAdded(PluginCall call) {
-        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
-        String q;
-        synchronized (GmailCheck.STORE) {
-            q = prefs.getString(GmailCheck.KEY_ADDED, "[]");
-            prefs.edit().putString(GmailCheck.KEY_ADDED, "[]").apply();
-        }
-        JSObject ret = new JSObject();
-        ret.put("items", q);
-        call.resolve(ret);
+        executor.execute(() -> {
+            // A background check that is still running finishes first: otherwise the
+            // app would send the same emails to Gemini a second time.
+            boolean waited = false;
+            try {
+                waited = GmailCheck.RUNNING.tryLock(60, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
+                String q;
+                synchronized (GmailCheck.STORE) {
+                    q = prefs.getString(GmailCheck.KEY_ADDED, "[]");
+                    prefs.edit().putString(GmailCheck.KEY_ADDED, "[]").apply();
+                }
+                JSObject ret = new JSObject();
+                ret.put("items", q);
+                call.resolve(ret);
+            } finally {
+                if (waited) GmailCheck.RUNNING.unlock();
+            }
+        });
     }
 
     /** Ids the background check notified about; the app won't notify about these again. */

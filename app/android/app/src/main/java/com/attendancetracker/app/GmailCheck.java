@@ -22,6 +22,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -31,9 +32,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -46,9 +49,12 @@ import java.util.regex.Pattern;
  * One background check of college email (started by EmailCheckAlarm every hour).
  * Important college emails (the kinds ticked in Settings) with a date are
  * ADDED: kept in a queue the app moves into Deadlines the next time it opens,
- * with a notification right away (only the first date of an email — the app
- * then reads that email in full and adds the rest). Other emails with a date
- * are counted as "need review" — only new ones, each email is reported once.
+ * with a notification right away. Other emails with a date are counted as
+ * "need review" — only new ones, each email is reported once.
+ *
+ * Gemini reads them if there is a key (GeminiReader); every email is sent to it
+ * once, and nothing is sent when there is no new email. If it can't be used,
+ * fixed rules stand in and the email waits for Gemini until the next check.
  *
  * Every try is written down (time, result, what went wrong), so the app can
  * show when email was really last checked instead of failing in silence.
@@ -67,6 +73,8 @@ final class GmailCheck {
     static final String KEY_REVIEW_PENDING = "reviewPending";
     /** When "days left" reminders come for deadlines without a time (Settings). */
     static final String KEY_DAY_TIME = "dayTime";
+    /** Emails Gemini couldn't read yet (limit reached, offline): sent to it at a later check. */
+    static final String KEY_AI_WAITING = "aiWaiting";
     static final String KEY_ENABLED = "enabled";
     /** Last check that worked: when, by whom ("app" / "background"), what it found. */
     static final String KEY_OK_AT = "okAt";
@@ -79,9 +87,10 @@ final class GmailCheck {
     private static final String CHANNEL = "college_email";
     private static final String API = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 
-    enum Outcome { DONE, SKIPPED, OFFLINE, SIGN_IN, FAILED }
+    /** AI_SOON: done, but Gemini was busy — worth another try in a minute. */
+    enum Outcome { DONE, AI_SOON, SKIPPED, OFFLINE, SIGN_IN, FAILED }
 
-    private static final ReentrantLock RUNNING = new ReentrantLock();
+    static final ReentrantLock RUNNING = new ReentrantLock();
     /** Guards the queue and the reported ids, which the app reads and clears. */
     static final Object STORE = new Object();
 
@@ -91,20 +100,36 @@ final class GmailCheck {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** Check now, unless email was checked a short while ago or a check is running. */
-    static Outcome run(Context ctx, long budgetMs) {
+    /** How to ask Gemini (gmailNative.ts → backgroundAi), in a file of its own that
+     *  is left out of phone backups because it holds the key. Null without a key. */
+    static final String AI_PREFS = "gemini_background";
+    static JSONObject ai(Context ctx) {
+        String s = ctx.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getString("config", "");
+        try {
+            return s == null || s.isEmpty() ? null : new JSONObject(s);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** Check now, unless email was checked a short while ago or a check is running.
+     *  @param budgetMs time for Gmail; @param aiMs time until Gemini must have answered
+     *  @param aiRetry  only because emails still wait for Gemini */
+    static Outcome run(Context ctx, long budgetMs, long aiMs, boolean aiRetry) {
+        if (GmailAuthPlugin.inFront) return Outcome.SKIPPED; // the open app checks itself
         if (!RUNNING.tryLock()) return Outcome.SKIPPED;
         try {
             SharedPreferences prefs = prefs(ctx);
             long now = CheckSchedule.now();
-            if (!CheckSchedule.isDue(prefs.getLong(KEY_OK_AT, 0), now)) return Outcome.SKIPPED;
+            boolean waiting = aiRetry && !prefs.getStringSet(KEY_AI_WAITING, new HashSet<>()).isEmpty();
+            if (!waiting && !CheckSchedule.isDue(prefs.getLong(KEY_OK_AT, 0), now)) return Outcome.SKIPPED;
             GoogleSignInAccount account = GoogleSignIn.getLastSignedInAccount(ctx);
             if (account == null || account.getAccount() == null) return Outcome.SKIPPED; // disconnected
             prefs.edit().putLong(KEY_TRY_AT, now).apply();
             try {
-                String text = check(ctx, prefs, account.getAccount(), now, now + budgetMs);
-                noteSuccess(prefs, "background", text);
-                return Outcome.DONE;
+                Report rep = check(ctx, prefs, account.getAccount(), now, now + budgetMs, now + aiMs);
+                noteSuccess(prefs, "background", rep.text);
+                return rep.aiSoon ? Outcome.AI_SOON : Outcome.DONE;
             } catch (UserRecoverableAuthException e) {
                 prefs.edit().putString(KEY_PROBLEM, "Google wants you to sign in again").apply();
                 if (!prefs.getBoolean(KEY_ASKED_SIGN_IN, false)) {
@@ -149,23 +174,28 @@ final class GmailCheck {
         }
     }
 
-    private static String check(Context ctx, SharedPreferences prefs, Account account, long now, long deadline) throws Exception {
+    private static final class Report {
+        String text;
+        boolean aiSoon;
+    }
+
+    private static Report check(Context ctx, SharedPreferences prefs, Account account, long now, long deadline, long aiDeadline) throws Exception {
         String scope = "oauth2:" + GmailAuthPlugin.GMAIL_SCOPE;
         String token = GoogleAuthUtil.getToken(ctx, account, scope);
         try {
-            return read(ctx, prefs, token, now, deadline);
+            return read(ctx, prefs, token, now, deadline, aiDeadline);
         } catch (TokenRejected e) {
             // Play Services keeps handing out the old token until it is told to forget it
             GoogleAuthUtil.clearToken(ctx, token);
             try {
-                return read(ctx, prefs, GoogleAuthUtil.getToken(ctx, account, scope), now, deadline);
+                return read(ctx, prefs, GoogleAuthUtil.getToken(ctx, account, scope), now, deadline, aiDeadline);
             } catch (TokenRejected again) {
                 throw new Exception("Google refused access to Gmail (401)");
             }
         }
     }
 
-    private static String read(Context ctx, SharedPreferences prefs, String token, long now, long deadline) throws Exception {
+    private static Report read(Context ctx, SharedPreferences prefs, String token, long now, long deadline, long aiDeadline) throws Exception {
         // first run ever: start with the last hour, older mail is read by the app
         long since = prefs.getLong(KEY_SINCE, 0);
         if (since == 0) since = now - CheckSchedule.EVERY;
@@ -173,78 +203,103 @@ final class GmailCheck {
         JSONObject list = get(API + "?maxResults=25&q=" + URLEncoder.encode(q, "UTF-8"), token);
         JSONArray msgs = list.optJSONArray("messages");
         Set<String> notified = new HashSet<>(prefs.getStringSet(KEY_NOTIFIED, new HashSet<>()));
+        JSONObject ai = ai(ctx);
+        // Gemini gets each email once: the new ones, and those it couldn't read before
+        Set<String> waited = ai == null ? new HashSet<>() : new HashSet<>(prefs.getStringSet(KEY_AI_WAITING, new HashSet<>()));
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; msgs != null && i < msgs.length(); i++) {
+            String id = msgs.getJSONObject(i).getString("id");
+            if (!notified.contains(id)) ids.add(id);
+        }
+        for (String id : waited) if (!ids.contains(id) && ids.size() < 40) ids.add(id);
+
         JSONArray queue = new JSONArray();
         List<String> readNow = new ArrayList<>();
         IOException cutOff = null; // connection lost or out of time: keep what was read so far
-        Pattern important = patternOf(prefs, KEY_PATTERN);
         Pattern exclude = patternOf(prefs, KEY_EXCLUDE);
-        Pattern holiday = patternOf(prefs, KEY_HOLIDAY);
-        Pattern task = patternOf(prefs, KEY_TASK);
         Pattern sender = patternOf(prefs, KEY_SENDER);
-        List<String> added = new ArrayList<>();
-        List<String[]> remind = new ArrayList<>();
-        int review = 0;
-        if (msgs != null) {
-            for (int i = 0; i < msgs.length(); i++) {
-                String id = msgs.getJSONObject(i).getString("id");
-                if (notified.contains(id)) continue;
-                JSONObject m;
-                try {
-                    if (CheckSchedule.now() > deadline) throw new Later("it took too long");
-                    m = get(API + "/" + id + "?format=full", token);
-                } catch (IOException e) {
-                    cutOff = e;
-                    break;
-                } catch (TokenRejected e) {
-                    throw e;
-                } catch (Exception e) {
-                    readNow.add(id); // deleted meanwhile or unreadable: one email must not block all later checks
-                    continue;
-                }
-                String subject = header(m, "Subject").replaceAll("(?i)^\\s*((re|fwd?|fw)\\s*:\\s*)+", "").trim();
-                String fromRaw = header(m, "From");
-                String body = bodyText(m.optJSONObject("payload"));
-                if (body.isEmpty()) body = m.optString("snippet", "");
-                if (body.length() > 6000) body = body.substring(0, 6000);
-                EmailDates.Found found = EmailDates.upcoming(subject + "\n" + body, Calendar.getInstance(), holiday, task);
-                readNow.add(id);
-                if (found.dates.isEmpty()) continue; // nothing with a date to act on
-                String due = found.dates.get(0); // the app reads the email in full when it opens
-                int more = found.dates.size() - 1;
-                boolean college = sender == null || sender.matcher(EmailDates.address(fromRaw)).find();
-                // scholarships, internships, competitions…: named where it matters, or what the email is about
-                boolean junk = exclude != null
-                    && (exclude.matcher(subject + "\n" + found.lines).find() || EmailDates.count(exclude, body) >= 2);
-                boolean wanted = important != null && important.matcher(subject).find();
-                if (wanted && college && !junk && !found.moved) {
-                    String title = subject.isEmpty() ? "Email deadline" : (subject.length() > 90 ? subject.substring(0, 90) : subject);
-                    JSONObject item = new JSONObject();
-                    item.put("messageId", id);
-                    item.put("title", title);
-                    item.put("dueDate", due);
-                    item.put("dueTime", found.time);
-                    item.put("from", fromRaw);
-                    item.put("snippet", m.optString("snippet", ""));
-                    queue.put(item);
-                    remind.add(new String[]{id, title, due, found.time});
-                    added.add(title + " (" + due.substring(8) + "/" + due.substring(5, 7)
-                        + (found.time.isEmpty() ? "" : ", " + found.time)
-                        + (more > 0 ? " +" + more + " more date" + (more == 1 ? "" : "s") : "") + ")");
-                } else {
-                    review++;
-                }
+        List<GeminiReader.Mail> mails = new ArrayList<>();
+        for (String id : ids) {
+            JSONObject m;
+            try {
+                if (CheckSchedule.now() > deadline) throw new Later("it took too long");
+                m = get(API + "/" + id + "?format=full", token);
+            } catch (IOException e) {
+                cutOff = e;
+                break;
+            } catch (TokenRejected e) {
+                throw e;
+            } catch (Exception e) {
+                readNow.add(id); // deleted meanwhile or unreadable: one email must not block all later checks
+                waited.remove(id);
+                continue;
             }
+            GeminiReader.Mail x = new GeminiReader.Mail();
+            x.id = id;
+            x.subject = header(m, "Subject").replaceAll("(?i)^\\s*((re|fwd?|fw)\\s*:\\s*)+", "").trim();
+            x.from = header(m, "From");
+            x.snippet = m.optString("snippet", "");
+            x.body = bodyText(m.optJSONObject("payload"));
+            if (x.body.isEmpty()) x.body = x.snippet;
+            if (x.body.length() > 6000) x.body = x.body.substring(0, 6000);
+            x.sent = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(m.optLong("internalDate", now)));
+            if (ai != null && ai.optBoolean("attachments") && isCollege(sender, x)) loadFiles(m.optJSONObject("payload"), x, token);
+            mails.add(x);
+            readNow.add(id);
         }
+
+        // ---- Gemini reads them; the simple reader stands in for what it couldn't ----
+        GeminiReader.Result answer = new GeminiReader.Result();
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(now));
+        if (ai != null && !mails.isEmpty()) answer = GeminiReader.read(ai, mails, today, aiDeadline);
+        List<String> added = new ArrayList<>();
+        List<String[]> remind = new ArrayList<>(); // deadline id, title, date, time
+        Set<String> replaced = new HashSet<>();
+        Set<String> waiting = new HashSet<>(waited);
+        Set<String> toldBefore = queuedIds(prefs);
+        int review = 0;
+        for (GeminiReader.Mail m : mails) {
+            JSONArray found = answer.answers.get(m.id);
+            if (found != null) {
+                waiting.remove(m.id);
+                if (waited.contains(m.id)) replaced.add(m.id);
+                queue.put(new JSONObject().put("ai", true).put("messageId", m.id).put("subject", m.subject).put("from", m.from).put("date", m.sent)
+                    .put("snippet", m.snippet).put("files", !m.files.isEmpty()).put("deadlines", found)
+                    .put("body", found.length() == 0 ? "" : m.body.length() > 4000 ? m.body.substring(0, 4000) : m.body));
+                boolean asks = false;
+                for (int i = 0; i < found.length(); i++) {
+                    JSONObject raw = found.optJSONObject(i);
+                    GeminiReader.Item it = raw == null ? null : GeminiReader.judge(raw, m, ai, isCollege(sender, m), exclude, Calendar.getInstance());
+                    if (it == null) continue;
+                    if (!it.add) {
+                        asks = true;
+                        continue;
+                    }
+                    remind.add(new String[]{ReminderTimes.deadlineId(m.id, i), it.title, it.date, it.time});
+                    if (!toldBefore.contains(m.id)) added.add(label(it.title, it.date, it.time, 0));
+                }
+                if (asks && !waited.contains(m.id)) review++;
+                continue;
+            }
+            if (ai != null) waiting.add(m.id);
+            if (waited.contains(m.id)) continue; // the simple reader had it already
+            review += simpleReader(prefs, m, isCollege(sender, m), exclude, queue, remind, added);
+        }
+
         synchronized (STORE) {
-            JSONArray all = new JSONArray(prefs.getString(KEY_ADDED, "[]"));
+            JSONArray before = new JSONArray(prefs.getString(KEY_ADDED, "[]"));
+            JSONArray all = new JSONArray();
+            // what the simple reader made of an email goes when Gemini has read it
+            for (int i = 0; i < before.length(); i++) if (!replaced.contains(before.getJSONObject(i).optString("messageId"))) all.put(before.get(i));
             for (int i = 0; i < queue.length(); i++) all.put(queue.get(i));
-            SharedPreferences.Editor ed = prefs.edit().putString(KEY_ADDED, all.toString())
+            SharedPreferences.Editor ed = prefs.edit().putString(KEY_ADDED, all.toString()).putStringSet(KEY_AI_WAITING, waiting)
                 .putInt(KEY_REVIEW_PENDING, prefs.getInt(KEY_REVIEW_PENDING, 0) + review);
             addNotified(prefs, readNow, ed);
             if (cutOff == null) ed.putLong(KEY_SINCE, now); // else the rest is read next time
             ed.apply();
         }
         String dayTime = prefs.getString(KEY_DAY_TIME, "18:00");
+        for (String id : replaced) DeadlineReminders.cancel(ctx, ReminderTimes.deadlineId(id));
         for (String[] x : remind) DeadlineReminders.schedule(ctx, x[0], x[1], x[2], x[3], dayTime);
         if (!added.isEmpty()) {
             String body = String.join(" · ", added.subList(0, Math.min(3, added.size())))
@@ -256,8 +311,66 @@ final class GmailCheck {
                 "Open the app → Settings → College email to add or dismiss " + (review == 1 ? "it" : "them") + ".");
         }
         if (cutOff != null) throw cutOff;
-        return "checked " + readNow.size() + " new email" + (readNow.size() == 1 ? "" : "s")
-            + (added.isEmpty() ? "" : " — " + added.size() + " added") + (review == 0 ? "" : " — " + review + " to review");
+        Report rep = new Report();
+        rep.aiSoon = answer.problem != null && answer.problem.soon;
+        int byAi = answer.answers.size(), n = mails.size();
+        rep.text = (n == 0 ? "no new emails" : byAi > 0 ? "AI read " + byAi + " new email" + (byAi == 1 ? "" : "s") : "simple reader used")
+            + (added.isEmpty() ? "" : " — " + added.size() + " added") + (review == 0 ? "" : " — " + review + " to review")
+            + (waiting.isEmpty() || answer.problem == null ? "" : ". " + waiting.size() + " waiting for AI (" + answer.problem.getMessage() + ")");
+        return rep;
+    }
+
+    private static boolean isCollege(Pattern sender, GeminiReader.Mail m) {
+        return sender == null || sender.matcher(EmailDates.address(m.from)).find();
+    }
+
+    private static String label(String title, String date, String time, int more) {
+        return title + " (" + date.substring(8) + "/" + date.substring(5, 7) + (time.isEmpty() ? "" : ", " + time)
+            + (more > 0 ? " +" + more + " more date" + (more == 1 ? "" : "s") : "") + ")";
+    }
+
+    /** Emails whose finds are already in the queue (you were told about them). */
+    private static Set<String> queuedIds(SharedPreferences prefs) throws JSONException {
+        Set<String> out = new HashSet<>();
+        JSONArray q = new JSONArray(prefs.getString(KEY_ADDED, "[]"));
+        for (int i = 0; i < q.length(); i++) out.add(q.getJSONObject(i).optString("messageId"));
+        return out;
+    }
+
+    /** Without Gemini: fixed rules, the first date of the email. Returns 1 if it needs review. */
+    private static int simpleReader(SharedPreferences prefs, GeminiReader.Mail m, boolean college, Pattern exclude,
+                                    JSONArray queue, List<String[]> remind, List<String> added) throws JSONException {
+        EmailDates.Found found = EmailDates.upcoming(m.text(), Calendar.getInstance(), patternOf(prefs, KEY_HOLIDAY), patternOf(prefs, KEY_TASK));
+        if (found.dates.isEmpty()) return 0; // nothing with a date to act on
+        // scholarships, internships, competitions…: named where it matters, or what the email is about
+        boolean junk = exclude != null
+            && (exclude.matcher(m.subject + "\n" + found.lines).find() || EmailDates.count(exclude, m.body) >= 2);
+        Pattern important = patternOf(prefs, KEY_PATTERN);
+        boolean wanted = important != null && important.matcher(m.subject).find();
+        if (!wanted || !college || junk || found.moved) return 1;
+        String due = found.dates.get(0);
+        String title = m.subject.isEmpty() ? "Email deadline" : (m.subject.length() > 90 ? m.subject.substring(0, 90) : m.subject);
+        queue.put(new JSONObject().put("messageId", m.id).put("title", title).put("dueDate", due).put("dueTime", found.time)
+            .put("from", m.from).put("snippet", m.snippet));
+        remind.add(new String[]{ReminderTimes.deadlineId(m.id), title, due, found.time});
+        added.add(label(title, due, found.time, found.dates.size() - 1));
+        return 0;
+    }
+
+    /** Download an email's PDFs and photos; one that fails is left out. */
+    private static void loadFiles(JSONObject payload, GeminiReader.Mail m, String token) {
+        List<GeminiReader.Attachment> wanted = new ArrayList<>();
+        GeminiReader.collect(payload, wanted);
+        for (GeminiReader.Attachment a : wanted) {
+            try {
+                String data = get(API + "/" + m.id + "/attachments/" + a.id, token).optString("data", "");
+                if (data.isEmpty()) continue;
+                a.data = data.replace('-', '+').replace('_', '/');
+                m.files.add(a);
+            } catch (Exception e) {
+                // read the email without it
+            }
+        }
     }
 
     private static Pattern patternOf(SharedPreferences prefs, String key) {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Everything as before, except the copy of the Gemini key for the background check. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="gemini_background.xml" />
+</full-backup-content>

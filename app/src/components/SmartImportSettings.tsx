@@ -15,13 +15,14 @@ import {
   setGeminiModel,
   type GeminiModel,
 } from '../logic/gemini'
+import { deadlineReaderOf } from '../logic/smartDeadlines'
 import { openExternal } from './Locker'
 import { useApp } from '../data/store'
 
 export default function SmartImportSettings() {
   const { data, updateSettings } = useApp()
-  const deadlineReader = data.settings.deadlineReader === 'smart' ? 'smart' : 'standard'
   const [saved, setSaved] = useState(getGeminiKey())
+  const deadlineReader = saved ? deadlineReaderOf(data.settings) : 'standard'
   const [draft, setDraft] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -76,7 +77,7 @@ export default function SmartImportSettings() {
         <KeyRound size={22} style={{ flex: 'none', marginTop: 2, color: 'var(--primary)' }} />
         <div className="msg" style={{ color: 'var(--text)' }}>
           Smart import uses Google’s <b>Gemini</b> AI to read your timetable and syllabus PDFs (or photos) — any layout,
-          in full detail — and, if you choose, the deadlines in pasted messages and emails. It needs your own free Gemini API key.
+          in full detail — and the deadlines in pasted messages and emails. It needs your own free Gemini API key.
         </div>
       </div>
 
@@ -119,7 +120,7 @@ export default function SmartImportSettings() {
 
       {/* Which reader finds deadlines in pasted messages and emails */}
       <div className="smart-reader">
-        <span className="small-label">Read deadlines (pasted messages &amp; email) with</span>
+        <span className="small-label">Read pasted messages with</span>
         <div className="reader-choice" role="radiogroup" aria-label="Deadline reader">
           <button
             role="radio"
@@ -145,6 +146,10 @@ export default function SmartImportSettings() {
         {saved && deadlineReader === 'smart' && (
           <div className="msg">If Smart can’t run (no internet, limit reached) the Standard reader is used and you’re told.</div>
         )}
+      </div>
+
+      <div className="msg" style={{ marginTop: 8 }}>
+        <b>Emails</b> are always read by Gemini once a key is saved: each new email once, also with the app closed. If the limit is reached, a simple reader fills in and Gemini reads them later.
       </div>
 
       <button className="link-btn" style={{ marginTop: 10, paddingLeft: 0 }} onClick={() => setGuideOpen((o) => !o)}>
@@ -193,7 +198,7 @@ export default function SmartImportSettings() {
         <li>The free tier has daily limits — plenty for importing a timetable and a few syllabi.</li>
         <li>
           On the free tier Google may use what you upload to improve its products. Timetables and syllabi are fine; don’t
-          upload private documents.
+          upload private documents. With Gmail connected, new emails (and your college’s attachments) are sent too.
         </li>
         <li>Keep the key private — anyone with it can use your limit. You can delete it any time in Google AI Studio.</li>
         <li>The key is stored only on this phone and is not included in data exports.</li>

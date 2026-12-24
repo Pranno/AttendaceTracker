@@ -61,7 +61,7 @@ final class EmailDates {
         Found(List<String> dates, String time, String lines) {
             this.dates = dates;
             this.time = time;
-            this.moved = MOVED.matcher(lines).find();
+            this.moved = isMoved(lines);
             this.lines = lines;
         }
     }
@@ -255,6 +255,10 @@ final class EmailDates {
 
     private static String iso(Calendar c) {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(c.getTime());
+    }
+
+    static boolean isMoved(String text) {
+        return MOVED.matcher(text).find();
     }
 
     /** "Name <x@college.ac.in>" → "x@college.ac.in": the address, not one written in the name. */

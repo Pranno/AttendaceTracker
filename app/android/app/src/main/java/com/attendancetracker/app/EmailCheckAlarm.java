@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 import androidx.work.Constraints;
+import androidx.work.Data;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
@@ -37,7 +38,8 @@ public class EmailCheckAlarm extends BroadcastReceiver {
     private static final String RETRY = "college-email-retry";
     /** Android gives a broadcast 60 s; stop reading well before that. */
     private static final long BUDGET_MS = 25_000;
-    private static final long GIVE_UP_MS = 50_000;
+    private static final long AI_BUDGET_MS = 48_000;
+    private static final long GIVE_UP_MS = 55_000;
 
     /** Turn the hourly check on. Safe to call often: an alarm already set stays where it is. */
     static void start(Context ctx) {
@@ -101,12 +103,18 @@ public class EmailCheckAlarm extends BroadcastReceiver {
         new Handler(Looper.getMainLooper()).postDelayed(finish, GIVE_UP_MS);
         new Thread(() -> {
             try {
-                if (GmailCheck.run(ctx, BUDGET_MS) == GmailCheck.Outcome.OFFLINE) {
-                    // as soon as there is internet again, not a whole hour later
-                    WorkManager.getInstance(ctx).enqueueUniqueWork(RETRY, ExistingWorkPolicy.KEEP,
-                        new OneTimeWorkRequest.Builder(GmailCheckWorker.class).setConstraints(online()).build());
+                GmailCheck.Outcome o = GmailCheck.run(ctx, BUDGET_MS, AI_BUDGET_MS, false);
+                if (o == GmailCheck.Outcome.OFFLINE || o == GmailCheck.Outcome.AI_SOON) {
+                    // as soon as there is internet again (or Gemini has time), not a whole
+                    // hour later; a job may also take longer than this alarm
+                    WorkManager.getInstance(ctx).enqueueUniqueWork(RETRY, ExistingWorkPolicy.REPLACE,
+                        new OneTimeWorkRequest.Builder(GmailCheckWorker.class).setConstraints(online())
+                            .setInputData(new Data.Builder().putBoolean(GmailCheckWorker.AI_RETRY, true).build())
+                            .setInitialDelay(o == GmailCheck.Outcome.AI_SOON ? 1 : 0, TimeUnit.MINUTES).build());
                 }
-                armNext(ctx);
+                // the app is open and checks by itself: look again later
+                if (GmailAuthPlugin.inFront) armAt(ctx, CheckSchedule.now() + 15 * CheckSchedule.MINUTE);
+                else armNext(ctx);
             } finally {
                 finish.run();
             }

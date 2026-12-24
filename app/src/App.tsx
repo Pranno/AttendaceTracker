@@ -18,6 +18,7 @@ import SaveWarning from './components/SaveWarning'
 import { Capacitor } from '@capacitor/core'
 import { StatusBar, Style } from '@capacitor/status-bar'
 import { autoCheckEmail, emailApiOf } from './logic/emailCheck'
+import { GEMINI_CHANGED_EVENT } from './logic/gemini'
 import { syncBackgroundEmailCheck } from './logic/gmailNative'
 import { runCatchUpReminders, ensureNotifyPermission, eveningNudgeDue, fireEveningNudgeAsync, syncDailyNotifications, syncDeadlineReminders } from './logic/reminders'
 import { todayStr } from './logic/dates'
@@ -169,14 +170,14 @@ function EmailAutoChecker() {
   // Settings that steer the background check reach Android straight away.
   const s = app.data.settings
   useEffect(() => {
-    if (s.onboarded) void syncBackgroundEmailCheck(latest.current.data.settings)
-  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly, s.emailCollegeDomain, s.notificationTime])
+    if (s.onboarded) void syncBackgroundEmailCheck(latest.current.data.settings, latest.current.data.subjects)
+  }, [app.data.subjects, s.emailAttachments, s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly, s.emailCollegeDomain, s.notificationTime])
   useEffect(() => {
     const run = () => {
       const a = latest.current
       if (!a.data.settings.onboarded) return
       void autoCheckEmail(() => latest.current.data, emailApiOf(a))
-      void syncBackgroundEmailCheck(a.data.settings)
+      void syncBackgroundEmailCheck(a.data.settings, a.data.subjects)
     }
     run()
     const onVisible = () => {
@@ -184,11 +185,15 @@ function EmailAutoChecker() {
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', run)
+    // the background check asks Gemini itself, so it needs a new key or model at once
+    const onGemini = () => void syncBackgroundEmailCheck(latest.current.data.settings, latest.current.data.subjects)
+    window.addEventListener(GEMINI_CHANGED_EVENT, onGemini)
     // app left open: look again every hour (autoCheckEmail skips if checked recently)
     const timer = setInterval(run, 15 * 60 * 1000)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', run)
+      window.removeEventListener(GEMINI_CHANGED_EVENT, onGemini)
       clearInterval(timer)
     }
   }, [])

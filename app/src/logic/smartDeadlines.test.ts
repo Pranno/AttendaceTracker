@@ -22,10 +22,10 @@ describe('Smart deadline reader', () => {
   beforeEach(() => setGeminiKey('AIzaTESTKEY1234'))
   afterEach(() => vi.unstubAllGlobals())
 
-  it('is only used when chosen AND a key is saved', () => {
+  it('is used once a key is saved, unless Standard was chosen', () => {
     expect(deadlineReaderOf({ deadlineReader: 'smart' })).toBe('smart')
     expect(deadlineReaderOf({ deadlineReader: 'standard' })).toBe('standard')
-    expect(deadlineReaderOf({})).toBe('standard')
+    expect(deadlineReaderOf({})).toBe('smart')
     setGeminiKey('')
     expect(deadlineReaderOf({ deadlineReader: 'smart' })).toBe('standard')
   })

@@ -9,7 +9,7 @@
 import type { AppSettings, DateStr } from '../data/model'
 import { addDays } from './dates'
 import { extractDeadlines, type ExtractedDeadline, type SubjectRef } from './deadlines'
-import { hasGeminiKey, readTextAsJson } from './gemini'
+import { hasGeminiKey, readPartsAsJson, readTextAsJson, type Part } from './gemini'
 import { extractHolidays, type ExtractedHoliday } from './holidays'
 import { categorize } from './deadlineCategory'
 import { mentionsTime } from './timeText'
@@ -17,8 +17,11 @@ import { mentionsTime } from './timeText'
 export type DeadlineReader = 'standard' | 'smart'
 
 export function deadlineReaderOf(settings: Pick<AppSettings, 'deadlineReader'>): DeadlineReader {
-  return settings.deadlineReader === 'smart' && hasGeminiKey() ? 'smart' : 'standard'
+  return settings.deadlineReader !== 'standard' && hasGeminiKey() ? 'smart' : 'standard'
 }
+/** Emails are always read by Gemini once there is a key; the Standard reader is
+ *  only the stand-in while Gemini can't be used (limit reached, no internet). */
+export const emailReader = (): DeadlineReader => (hasGeminiKey() ? 'smart' : 'standard')
 
 const ITEM_SCHEMA = {
   type: 'object',
@@ -103,7 +106,7 @@ Rules:
 - Never invent deadlines or dates that are not in the message.`
 }
 
-interface RawItem { title?: string; dueDate?: string; dueTime?: string; yearPrinted?: boolean; subject?: string; sourceLine?: string; urls?: string[]; category?: string }
+export interface RawItem { title?: string; dueDate?: string; dueTime?: string; yearPrinted?: boolean; subject?: string; sourceLine?: string; urls?: string[]; category?: string }
 const CATS = ['exam', 'submission', 'form', 'event', 'other'] as const
 
 /** "The exam was held on 5 Nov", sent in December: a date without a year is the
@@ -191,62 +194,111 @@ export async function readDeadlines(
   return { items: extractDeadlines(text, today, subjects), holidays: extractHolidays(text, today), reader: 'standard' }
 }
 
-/** Read many emails at once. Smart sends them all in one request. Dates
- *  without a year are worked out from the day each email was sent (`date`). */
-export async function readDeadlinesFromMessages(
-  messages: { id: string; text: string; date?: DateStr; from?: string }[],
-  today: DateStr,
-  subjects: SubjectRef[],
-  reader: DeadlineReader,
-): Promise<{ byId: Map<string, ExtractedDeadline[]>; reader: DeadlineReader; fallbackReason?: string }> {
-  const standard = () => new Map(messages.map((m) => [m.id, extractDeadlines(m.text, m.date ?? today, subjects)]))
-  const original = new Map(messages.map((m) => [m.id, m]))
-  if (reader !== 'smart' || messages.length === 0) return { byId: standard(), reader: 'standard' }
-  try {
-    // keep the batch a sensible size: each email trimmed, whole batch capped
-    let budget = 60_000
-    const blocks: string[] = []
-    const sent = new Set<string>()
-    for (const m of messages) {
-      const body = m.text.slice(0, 4_000)
-      if (budget - body.length < 0) break
-      budget -= body.length
-      sent.add(m.id)
-      blocks.push(`=== EMAIL id=${m.id}${m.date ? ` sent=${m.date}` : ''} ===\n${m.from ? `From: ${m.from}\n` : ''}${body}`)
-    }
-    const ans = await readTextAsJson<{ emails?: { id?: string; deadlines?: RawItem[] }[] }>({
-      text: blocks.join('\n\n'),
-      prompt: `${instructions(today, subjects)}
-There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-MM-DD ===". For emails, work out "tomorrow", "next Monday" and dates without a year from the day that email was SENT, not from today; a date the email speaks of as already over stays in the past.
+/** A PDF or photo attached to an email, base64. */
+export interface EmailFile { name: string; mimeType: string; data: string }
+export interface EmailToRead { id: string; text: string; date?: DateStr; from?: string; files?: EmailFile[] }
+
+/** What Gemini is told about emails, and the shape of its answer. The background
+ *  check (GeminiReader.java) is handed exactly these; `today` is then {{TODAY}}. */
+export function emailPrompt(today: string, subjects: SubjectRef[]): string {
+  return `${instructions(today, subjects)}
+There are several emails below, each starting with "=== EMAIL id=… sent=YYYY-MM-DD ===". A PDF or photo that belongs to an email follows a line "=== ATTACHMENT of EMAIL id=… ===": read it as part of that email. For emails, work out "tomorrow", "next Monday" and dates without a year from the day that email was SENT, not from today; a date the email speaks of as already over stays in the past.
+If a notice or attached schedule covers many subjects, branches, years or divisions, give only the rows for the student's own subjects listed above. If you can't tell which are theirs, give one item for the whole schedule with its first date.
 The category decides what goes straight into the student's deadlines, so judge it from the WHOLE email — sender, subject and what it is really about — not from words like "form" or "register" alone:
 - exam, submission, form and event are ONLY for the college's own academic and official business.
 - Scholarships, freeships, fellowships, financial aid, internships and jobs, placement drives, hackathons, competitions, webinars, paid or outside courses, newsletters and advertising are ALWAYS "other" — also when the college forwards them, and also when the student has to fill a form or register.
 - Leave advertising and newsletters out completely.
-Return the deadlines per email id; emails with none can be left out.`,
-      schema: {
+Return the deadlines per email id; emails with none can be left out.`
+}
+export const EMAIL_SCHEMA = {
+  type: 'object',
+  properties: {
+    emails: {
+      type: 'array',
+      items: {
         type: 'object',
-        properties: {
-          emails: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: { id: { type: 'string' }, deadlines: { type: 'array', items: { ...ITEM_SCHEMA, required: [...ITEM_SCHEMA.required, 'category'] } } },
-              required: ['id', 'deadlines'],
-            },
-          },
-        },
-        required: ['emails'],
+        properties: { id: { type: 'string' }, deadlines: { type: 'array', items: { ...ITEM_SCHEMA, required: [...ITEM_SCHEMA.required, 'category'] } } },
+        required: ['id', 'deadlines'],
       },
-    })
-    // emails that didn't fit in the batch are still read — by the Standard reader
-    const byId = new Map<string, ExtractedDeadline[]>(
-      messages.map((m) => [m.id, sent.has(m.id) ? [] : extractDeadlines(m.text, m.date ?? today, subjects)]),
-    )
-    for (const e of ans.emails ?? []) {
-      if (e.id && sent.has(e.id)) byId.set(e.id, toExtracted(e.deadlines, subjects, today, original.get(e.id)?.date, original.get(e.id)?.text))
+    },
+  },
+  required: ['emails'],
+}
+
+/** One email's answer in the readers' common shape. */
+export function fromEmailAnswer(items: RawItem[] | undefined, m: EmailToRead, subjects: SubjectRef[], today: DateStr): ExtractedDeadline[] {
+  // a time may be written in the attachment only, which we can't look into
+  return toExtracted(items, subjects, today, m.date, m.files?.length ? undefined : m.text)
+}
+
+const CHARS_PER_REQUEST = 60_000
+const FILE_CHARS_PER_REQUEST = 16_000_000 // base64; Google takes 20 MB per request
+
+function requestsFor(messages: EmailToRead[]): EmailToRead[][] {
+  const out: EmailToRead[][] = []
+  let chars = 0
+  let files = 0
+  for (const m of messages) {
+    const c = Math.min(m.text.length, 4_000)
+    const f = (m.files ?? []).reduce((n, x) => n + x.data.length, 0)
+    if (out.length === 0 || chars + c > CHARS_PER_REQUEST || files + f > FILE_CHARS_PER_REQUEST) {
+      out.push([])
+      chars = 0
+      files = 0
     }
-    return { byId, reader: 'smart' }
-  } catch (err) {
-    return { byId: standard(), reader: 'standard', fallbackReason: err instanceof Error ? err.message : 'Smart reader failed.' }
+    out[out.length - 1].push(m)
+    chars += c
+    files += f
   }
+  return out
+}
+
+function partsFor(messages: EmailToRead[], withFiles: boolean): Part[] {
+  const parts: Part[] = []
+  for (const m of messages) {
+    parts.push({ text: `=== EMAIL id=${m.id}${m.date ? ` sent=${m.date}` : ''} ===\n${m.from ? `From: ${m.from}\n` : ''}${m.text.slice(0, 4_000)}` })
+    if (withFiles) {
+      for (const f of m.files ?? []) {
+        parts.push({ text: `=== ATTACHMENT of EMAIL id=${m.id} === ${f.name}` }, { inlineData: { mimeType: f.mimeType, data: f.data } })
+      }
+    }
+  }
+  return parts
+}
+
+/** Read many emails at once. Dates without a year are worked out from the day
+ *  each email was sent. `readByAi`: the ones Gemini really read — the others
+ *  got the Standard reader and are tried again at a later check. */
+export async function readDeadlinesFromMessages(
+  messages: EmailToRead[],
+  today: DateStr,
+  subjects: SubjectRef[],
+  reader: DeadlineReader,
+): Promise<{ byId: Map<string, ExtractedDeadline[]>; reader: DeadlineReader; readByAi: Set<string>; fallbackReason?: string }> {
+  const byId = new Map<string, ExtractedDeadline[]>()
+  const readByAi = new Set<string>()
+  let fallbackReason: string | undefined
+  if (reader === 'smart') {
+    for (const batch of requestsFor(messages)) {
+      const ask = (withFiles: boolean) =>
+        readPartsAsJson<{ emails?: { id?: string; deadlines?: RawItem[] }[] }>(partsFor(batch, withFiles), emailPrompt(today, subjects), EMAIL_SCHEMA, 'email')
+      try {
+        const hasFiles = batch.some((m) => m.files?.length)
+        // a damaged or protected PDF must not cost us the emails themselves
+        const ans = await ask(true).catch((err) => {
+          if (hasFiles && !(err instanceof Error && /limit|reach Google|key/i.test(err.message))) return ask(false)
+          throw err
+        })
+        for (const m of batch) {
+          readByAi.add(m.id)
+          byId.set(m.id, fromEmailAnswer(ans.emails?.find((e) => e.id === m.id)?.deadlines, m, subjects, today))
+        }
+      } catch (err) {
+        fallbackReason = err instanceof Error ? err.message : 'Smart reader failed.'
+        break // limit reached or offline: the next batch would fail too
+      }
+    }
+  }
+  for (const m of messages) if (!byId.has(m.id)) byId.set(m.id, extractDeadlines(m.text, m.date ?? today, subjects))
+  return { byId, reader: reader === 'smart' && messages.length > 0 && !fallbackReason ? 'smart' : 'standard', readByAi, fallbackReason }
 }

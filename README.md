@@ -61,7 +61,7 @@ Every push and pull request runs the tests, type-check and build on GitHub Actio
 
 ## 🔒 Privacy
 
-No backend, no accounts, no analytics. Data lives in the phone's local storage (files in IndexedDB). Network access only happens for features you turn on: Gmail (read-only, your own Google Cloud project) and Smart (AI) import (your own Gemini key, kept on the phone and never included in backups).
+No backend, no accounts, no analytics. Data lives in the phone's local storage (files in IndexedDB). Network access only happens for features you turn on: Gmail (read-only, your own Google Cloud project) and Smart (AI) import (your own Gemini key, kept on the phone and never included in backups). With both on, each new email — and PDFs or photos attached to college emails — is sent to Gemini once.
 
 ## 📄 Status
 

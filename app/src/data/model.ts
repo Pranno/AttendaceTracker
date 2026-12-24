@@ -53,6 +53,8 @@ export interface AppSettings {
   emailAutoAddCategories?: ('exam' | 'submission' | 'form' | 'event' | 'other')[]
   /** Auto-add only emails from the college's own mail domain. */
   emailCollegeOnly?: boolean
+  /** Let Gemini read PDFs and photos attached to college emails (on unless false). */
+  emailAttachments?: boolean
   /** The college's mail domain, for people who connect a personal Gmail. */
   emailCollegeDomain?: string
   /** Android: check Gmail about every hour in the background and notify. */
@@ -303,6 +305,9 @@ export interface Suggestion {
   from?: string
   /** Added to deadlines automatically (can be undone); id of that deadline. */
   autoDeadlineId?: string
+  /** Read by the simple reader because Gemini couldn't be used at the time:
+   *  Gemini still gets to read the email, and its answer replaces this. */
+  rough?: boolean
   /** The user undid the automatic add — never add it by itself again. */
   undone?: boolean
 }

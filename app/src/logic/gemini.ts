@@ -32,6 +32,10 @@ export function getGeminiKey(): string {
   }
 }
 
+/** Fired on `window` when the key or model changed: the background email check needs them too. */
+export const GEMINI_CHANGED_EVENT = 'at-gemini-changed'
+const changed = () => { try { window.dispatchEvent(new Event(GEMINI_CHANGED_EVENT)) } catch { /* no window */ } }
+
 export function setGeminiKey(key: string): void {
   try {
     const k = key.trim()
@@ -40,6 +44,7 @@ export function setGeminiKey(key: string): void {
   } catch {
     /* storage unavailable */
   }
+  changed()
 }
 
 export function getGeminiModel(): string {
@@ -57,6 +62,7 @@ export function setGeminiModel(model: string): void {
   } catch {
     /* storage unavailable */
   }
+  changed()
 }
 
 export function hasGeminiKey(): boolean {
@@ -172,7 +178,7 @@ interface GenerateResponse {
 }
 
 /** Send one file + instructions and get JSON back that matches `schema`. */
-type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
+export type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
 
 /** One generateContent call that must come back as JSON matching `schema`. */
 async function generateJson<T>(parts: Part[], schema: Record<string, unknown>, opts: { key?: string; model?: string; what: string }): Promise<T> {
@@ -248,6 +254,11 @@ async function generateJson<T>(parts: Part[], schema: Record<string, unknown>, o
   } catch {
     throw new GeminiError('Gemini’s answer couldn’t be read. Try again.')
   }
+}
+
+/** Send several texts and files + instructions and get JSON back that matches `schema`. */
+export function readPartsAsJson<T>(parts: Part[], prompt: string, schema: Record<string, unknown>, what = 'text'): Promise<T> {
+  return generateJson<T>([{ text: prompt }, ...parts], schema, { what })
 }
 
 /** Send plain text + instructions and get JSON back that matches `schema`. */
