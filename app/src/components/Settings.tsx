@@ -674,7 +674,7 @@ export default function Settings() {
           })}
           <label className="row spread"><span><b>Only from my college's email</b><div className="msg">Ignore these words in mail from outside senders.</div></span>
             <Toggle checked={s.emailCollegeOnly !== false} onChange={(v) => updateSettings({ emailCollegeOnly: v })} label="College only" /></label>
-          <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: every hour, even with the app closed — adds important deadlines and tells you how many new emails need review.</div></span>
+          <label className="row spread"><span><b>Check in the background</b><div className="msg">Android: about every hour, even with the app closed — adds important deadlines and tells you how many new emails need review.</div></span>
             <Toggle checked={s.emailBackgroundCheck !== false} onChange={(v) => updateSettings({ emailBackgroundCheck: v })} label="Background check" /></label>
         </div>
 

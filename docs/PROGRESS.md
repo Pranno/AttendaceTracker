@@ -7,6 +7,7 @@ Chronological log of what has been built. Newest first. See [REQUIREMENTS.md](RE
 - **Monthly plan**: past classes nobody marked are no longer "left" — they count like on the subject card (assumed %, or present); finished months show the percentage they ended on; a two-period lab marked once is one class.
 - **Reminders**: archiving, deleting all data or restoring cancels the old deadlines' reminders; ones left behind by older versions are cleaned up at start.
 - **Email**: dates that are over are ignored (a missing year is worked out from the day the email was sent); emails the background check added from are read in full by the app, so every date gets in; deleted / dismissed / undone deadlines stay away after "Clear history"; only one check runs at a time.
+- **Hourly check that really runs hourly**: an "allow while idle" alarm (`EmailCheckAlarm`) instead of only a background job, which Android can hold back to about once a day; re-armed after reboot / update, retried when back online, rejected tokens renewed, a notification when Google wants a new sign-in. "Last check" counts background checks, updates by itself and shows errors; one tap lifts Android's battery limits.
 - **Background check**: reads line by line with the app's own word lists ("Feedback" is not a fee, holiday notices are not deadlines); date reading moved to `EmailDates.java` with unit tests.
 - **Dates**: `6-Jan-2027`, `6th of January`, `January 6, 2027`; "10 marks" is no longer 10 March (`dateText.ts`).
 

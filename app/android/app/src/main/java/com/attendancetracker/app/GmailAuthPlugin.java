@@ -1,6 +1,7 @@
 package com.attendancetracker.app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -28,12 +29,6 @@ import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.tasks.Task;
 
 import java.io.IOException;
-import java.util.concurrent.TimeUnit;
-import androidx.work.Constraints;
-import androidx.work.ExistingPeriodicWorkPolicy;
-import androidx.work.NetworkType;
-import androidx.work.PeriodicWorkRequest;
-import androidx.work.WorkManager;
 import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -141,37 +136,117 @@ public class GmailAuthPlugin extends Plugin {
         String exclude = call.getString("exclude", "");
         String holiday = call.getString("holiday", "");
         String task = call.getString("task", "");
-        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
-        prefs.edit().putString(GmailCheckWorker.KEY_PATTERN, pattern).putString(GmailCheckWorker.KEY_DOMAIN, domain == null ? "" : domain)
-            .putString(GmailCheckWorker.KEY_EXCLUDE, exclude == null ? "" : exclude)
-            .putString(GmailCheckWorker.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheckWorker.KEY_TASK, task == null ? "" : task).apply();
-        if (prefs.getLong(GmailCheckWorker.KEY_SINCE, 0) == 0) prefs.edit().putLong(GmailCheckWorker.KEY_SINCE, System.currentTimeMillis()).apply();
-        WorkManager wm = WorkManager.getInstance(getContext());
-        if (enabled) {
-            PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(GmailCheckWorker.class, 1, TimeUnit.HOURS)
-                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build();
-            wm.enqueueUniquePeriodicWork("college-email-check", ExistingPeriodicWorkPolicy.KEEP, req);
-        } else {
-            wm.cancelUniqueWork("college-email-check");
-        }
+        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
+        prefs.edit().putBoolean(GmailCheck.KEY_ENABLED, enabled)
+            .putString(GmailCheck.KEY_PATTERN, pattern).putString(GmailCheck.KEY_DOMAIN, domain == null ? "" : domain)
+            .putString(GmailCheck.KEY_EXCLUDE, exclude == null ? "" : exclude)
+            .putString(GmailCheck.KEY_HOLIDAY, holiday == null ? "" : holiday).putString(GmailCheck.KEY_TASK, task == null ? "" : task).apply();
+        if (enabled) EmailCheckAlarm.start(getContext());
+        else EmailCheckAlarm.stop(getContext());
         call.resolve();
+    }
+
+    /** The app itself just read these emails: the background check needn't report
+     *  them, and its next check is an hour from now. */
+    @PluginMethod
+    public void noteAppCheck(PluginCall call) {
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        com.getcapacitor.JSArray arr = call.getArray("ids", new com.getcapacitor.JSArray());
+        for (int i = 0; i < arr.length(); i++) ids.add(arr.optString(i));
+        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
+        synchronized (GmailCheck.STORE) {
+            android.content.SharedPreferences.Editor ed = prefs.edit();
+            GmailCheck.addNotified(prefs, ids, ed);
+            ed.apply();
+        }
+        GmailCheck.noteSuccess(prefs, "app", "");
+        if (prefs.getBoolean(GmailCheck.KEY_ENABLED, false)) EmailCheckAlarm.armNext(getContext());
+        call.resolve();
+    }
+
+    /** When email was last checked in the background, and whether Android lets it run on time. */
+    @PluginMethod
+    public void backgroundStatus(PluginCall call) {
+        call.resolve(statusOf());
+    }
+
+    private JSObject statusOf() {
+        Context ctx = getContext();
+        android.content.SharedPreferences prefs = GmailCheck.prefs(ctx);
+        JSObject ret = new JSObject();
+        ret.put("okAt", prefs.getLong(GmailCheck.KEY_OK_AT, 0));
+        ret.put("okBy", prefs.getString(GmailCheck.KEY_OK_BY, ""));
+        ret.put("okText", prefs.getString(GmailCheck.KEY_OK_TEXT, ""));
+        ret.put("tryAt", prefs.getLong(GmailCheck.KEY_TRY_AT, 0));
+        ret.put("problem", prefs.getString(GmailCheck.KEY_PROBLEM, ""));
+        ret.put("unrestricted", batteryUnrestricted(ctx) && !backgroundBlocked(ctx));
+        ret.put("maker", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT));
+        return ret;
+    }
+
+    private static boolean batteryUnrestricted(Context ctx) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        return pm == null || pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+    }
+
+    /** "Restricted" battery use, chosen for this app in the phone's settings. */
+    private static boolean backgroundBlocked(Context ctx) {
+        if (Build.VERSION.SDK_INT < 28) return false;
+        android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+        return am != null && am.isBackgroundRestricted();
+    }
+
+    /** Android's own "let this app run in the background?" question; resolves with the new status. */
+    @PluginMethod
+    public void allowBackground(PluginCall call) {
+        Context ctx = getContext();
+        if (batteryUnrestricted(ctx) || Build.VERSION.SDK_INT < 23) {
+            openAppSettings(call); // only the phone's per-app switch is left
+            return;
+        }
+        try {
+            Intent ask = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:" + ctx.getPackageName()));
+            startActivityForResult(call, ask, "onBackgroundAnswer");
+        } catch (android.content.ActivityNotFoundException e) {
+            openAppSettings(call);
+        }
+    }
+
+    /** This app's page in the phone's settings (battery, autostart…). */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            startActivityForResult(call, new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:" + getContext().getPackageName())), "onBackgroundAnswer");
+        } catch (android.content.ActivityNotFoundException e) {
+            call.reject("Open your phone’s settings → Apps → Attendance to change this.");
+        }
+    }
+
+    @ActivityCallback
+    private void onBackgroundAnswer(PluginCall call, ActivityResult result) {
+        if (call != null) call.resolve(statusOf());
     }
 
     @PluginMethod
     public void pendingCount(PluginCall call) {
-        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
+        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
         JSObject ret = new JSObject();
-        ret.put("count", prefs.getInt(GmailCheckWorker.KEY_REVIEW_PENDING, 0));
+        ret.put("count", prefs.getInt(GmailCheck.KEY_REVIEW_PENDING, 0));
         call.resolve(ret);
     }
 
     /** Deadlines the background check added while the app was closed; cleared once handed over. */
     @PluginMethod
     public void takeAdded(PluginCall call) {
-        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
-        String q = prefs.getString(GmailCheckWorker.KEY_ADDED, "[]");
-        prefs.edit().putString(GmailCheckWorker.KEY_ADDED, "[]").apply();
+        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
+        String q;
+        synchronized (GmailCheck.STORE) {
+            q = prefs.getString(GmailCheck.KEY_ADDED, "[]");
+            prefs.edit().putString(GmailCheck.KEY_ADDED, "[]").apply();
+        }
         JSObject ret = new JSObject();
         ret.put("items", q);
         call.resolve(ret);
@@ -180,9 +255,9 @@ public class GmailAuthPlugin extends Plugin {
     /** Ids the background check notified about; the app won't notify about these again. */
     @PluginMethod
     public void takeNotified(PluginCall call) {
-        android.content.SharedPreferences prefs = getContext().getSharedPreferences(GmailCheckWorker.PREFS, android.content.Context.MODE_PRIVATE);
-        java.util.Set<String> ids = prefs.getStringSet(GmailCheckWorker.KEY_NOTIFIED, new java.util.HashSet<>());
-        prefs.edit().putInt(GmailCheckWorker.KEY_REVIEW_PENDING, 0).apply(); // the app has now read them
+        android.content.SharedPreferences prefs = GmailCheck.prefs(getContext());
+        java.util.Set<String> ids = prefs.getStringSet(GmailCheck.KEY_NOTIFIED, new java.util.HashSet<>());
+        prefs.edit().putInt(GmailCheck.KEY_REVIEW_PENDING, 0).apply(); // the app has now read them
         JSObject ret = new JSObject();
         ret.put("ids", new com.getcapacitor.JSArray(ids));
         call.resolve(ret);

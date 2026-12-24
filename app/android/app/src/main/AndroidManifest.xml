@@ -24,6 +24,16 @@
 
         </activity>
 
+        <!-- Hourly college-email check with the app closed; also re-arms it after a reboot or update. -->
+        <receiver
+            android:name=".EmailCheckAlarm"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -43,4 +53,8 @@
          receiver lets scheduled deadline reminders survive device reboots. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Hourly email check: keep the phone awake for the few seconds it takes, and
+         let the app ask to be left out of battery saving (which delays the check). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 </manifest>

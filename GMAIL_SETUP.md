@@ -37,7 +37,7 @@ Services) — there is **no Client ID to paste** and no redirect URI.
      College email**. For your own keystore:
      `keytool -list -v -keystore attendancetracker.keystore -alias attendancetracker`
 5. In the app: **Connect Gmail & fetch** → pick the account → allow read-only
-   access. The app then checks mail on open (at most every 6 hours) and
+   access. The app then checks mail on open (at most every hour) and
    notifies you about new deadlines.
 
 Code: `android/app/src/main/java/com/attendancetracker/app/GmailAuthPlugin.java`

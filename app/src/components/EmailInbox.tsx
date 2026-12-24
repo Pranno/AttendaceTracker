@@ -9,10 +9,11 @@ import { useApp } from '../data/store'
 import { formatShort, todayStr } from '../logic/dates'
 import type { Suggestion } from '../data/model'
 import { deadlineReaderOf, readDeadlines } from '../logic/smartDeadlines'
-import { checkEmailForDeadlines, emailApiOf, lastAutoStatus, whyNotAutoAdded } from '../logic/emailCheck'
+import { checkEmailForDeadlines, emailApiOf, whyNotAutoAdded } from '../logic/emailCheck'
 import { collegeDomainOf } from '../logic/deadlineCategory'
 import { CATEGORY_LABEL } from '../logic/deadlineCategory'
-import { nativeSignIn, useNativeGmail } from '../logic/gmailNative'
+import EmailCheckStatus from './EmailCheckStatus'
+import { nativeSignIn, syncBackgroundEmailCheck, useNativeGmail } from '../logic/gmailNative'
 import {
   beginLogin,
   completeLoginFromUrl,
@@ -85,6 +86,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
       try {
         const who = await nativeSignIn()
         await refreshAuthState()
+        void syncBackgroundEmailCheck(data.settings) // start the hourly check
         setNote(`Gmail connected (${who}).`)
         setBusy(false)
         await doFetch()
@@ -134,6 +136,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
 
   async function handleDisconnect() {
     await disconnect()
+    void syncBackgroundEmailCheck(data.settings) // …and stop the hourly check
     setNote('Gmail disconnected.')
     void refreshAuthState()
   }
@@ -225,13 +228,7 @@ export default function EmailInbox({ compact = false }: { compact?: boolean }) {
 
       {error && <p className="msg danger" style={{ margin: 0 }}>{error}</p>}
       {note && <p className="msg" style={{ margin: 0 }}>{note}</p>}
-      {connected && (() => {
-        const st = lastAutoStatus()
-        if (!st) return <p className="msg" style={{ margin: 0, fontSize: 12 }}>Automatic check: runs every hour.</p>
-        const mins = Math.round((Date.now() - st.at) / 60000)
-        const ago = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`
-        return <p className={`msg ${st.ok ? '' : 'danger'}`} style={{ margin: 0, fontSize: 12 }}>Last check {ago}: {st.text}{st.ok ? '' : ' — will try again next time you open the app.'}</p>
-      })()}
+      {connected && <EmailCheckStatus compact={compact} />}
 
       {/* suggestions list */}
       {newOnes.length === 0 && handled.length === 0 ? (

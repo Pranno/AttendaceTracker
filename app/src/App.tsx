@@ -150,6 +150,11 @@ function EmailAutoChecker() {
   const app = useApp()
   const latest = useRef(app)
   latest.current = app
+  // Settings that steer the background check reach Android straight away.
+  const s = app.data.settings
+  useEffect(() => {
+    if (s.onboarded) void syncBackgroundEmailCheck(latest.current.data.settings)
+  }, [s.onboarded, s.emailBackgroundCheck, s.emailAutoAdd, s.emailAutoAddCategories, s.emailCollegeOnly])
   useEffect(() => {
     const run = () => {
       const a = latest.current

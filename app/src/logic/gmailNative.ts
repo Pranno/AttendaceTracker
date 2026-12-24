@@ -75,7 +75,26 @@ export async function nativeSigningInfo(): Promise<{ packageName: string; sha1: 
   }
 }
 
+/** How the hourly check with the app closed is doing. */
+export interface BackgroundStatus {
+  /** last check that worked (ms), and whether the app or the background did it */
+  okAt: number
+  okBy: 'app' | 'background' | ''
+  okText: string
+  /** last background try, and what went wrong with it ('' = nothing) */
+  tryAt: number
+  problem: string
+  /** false: Android's battery saving may delay the checks */
+  unrestricted: boolean
+  /** phone brand, lower case */
+  maker: string
+}
+
 interface BackgroundPlugin {
+  noteAppCheck(o: { ids: string[] }): Promise<void>
+  backgroundStatus(): Promise<BackgroundStatus>
+  allowBackground(): Promise<BackgroundStatus>
+  openAppSettings(): Promise<BackgroundStatus>
   scheduleBackgroundCheck(o: { enabled: boolean; pattern: string; domain: string; exclude: string; holiday: string; task: string }): Promise<void>
   takeAdded(): Promise<{ items: string }>
   takeNotified(): Promise<{ ids: string[] }>
@@ -86,11 +105,37 @@ const GmailBg = registerPlugin<BackgroundPlugin>('GmailAuth')
 /** Android: keep the hourly background check of college email in step with Settings. */
 export async function syncBackgroundEmailCheck(settings: AppSettings): Promise<void> {
   if (!useNativeGmail()) return
-  const st = await nativeStatus()
+  let st: { connected: boolean; email: string | null }
+  try {
+    st = await GmailAuth.status()
+  } catch {
+    return // couldn't ask right now — that must not switch the hourly check off
+  }
   const enabled = st.connected && settings.emailBackgroundCheck !== false
   const domain = settings.emailCollegeOnly !== false ? collegeDomainOf(st.email) ?? '' : ''
   const pattern = settings.emailAutoAdd === false ? '' : importantSubjectPattern(settings.emailAutoAddCategories ?? AUTO_ADD_DEFAULT)
   await GmailBg.scheduleBackgroundCheck({ enabled, pattern, domain, exclude: EXCLUDE_PATTERN, holiday: `(?i)${HOLIDAY_RE.source}`, task: `(?i)${TASK_RE.source}` }).catch(() => {})
+}
+
+/** Tell the background check which emails the app just read, so it doesn't report them again. */
+export async function noteAppCheck(ids: string[]): Promise<void> {
+  if (!useNativeGmail()) return
+  await GmailBg.noteAppCheck({ ids }).catch(() => {})
+}
+
+export async function backgroundStatus(): Promise<BackgroundStatus | null> {
+  if (!useNativeGmail()) return null
+  return GmailBg.backgroundStatus().catch(() => null)
+}
+
+/** Android's "let this app run in the background?" question. */
+export async function allowBackground(): Promise<BackgroundStatus | null> {
+  return GmailBg.allowBackground().catch(() => backgroundStatus())
+}
+
+/** This app's page in the phone's settings. */
+export async function openAppSettings(): Promise<BackgroundStatus | null> {
+  return GmailBg.openAppSettings().catch(() => backgroundStatus())
 }
 
 /** Email ids the background check already sent a notification about (cleared once read). */

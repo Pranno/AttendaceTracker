@@ -13,7 +13,7 @@
 //    the background check only takes its first date
 
 import type { AppData, Deadline, Suggestion } from '../data/model'
-import { backgroundNotifiedIds, backgroundPendingCount, takeBackgroundAdded } from './gmailNative'
+import { backgroundNotifiedIds, backgroundPendingCount, noteAppCheck, takeBackgroundAdded, type BackgroundStatus } from './gmailNative'
 import { categorize } from './deadlineCategory'
 import { connectedEmail, fetchInbox, hasGmailSetup, isConnected, parseMessagesWith, toSuggestions } from './gmail'
 import { notifyNow } from './reminders'
@@ -98,21 +98,65 @@ export function whyNotAutoAdded(s: Suggestion, settings: AppData['settings'], co
   return null
 }
 
-const STATUS = 'at.gmail.autoStatus.v1'
+const STATUS = 'at.gmail.autoStatus.v1' // last check by the app, good or not
+const LAST_OK = 'at.gmail.autoOk.v1' // last one that worked
+/** Fired on `window` whenever a check finished, so the screen can update. */
+export const EMAIL_CHECKED_EVENT = 'at-email-checked'
 export interface AutoStatus { at: number; ok: boolean; text: string }
-export function lastAutoStatus(): AutoStatus | null {
+function loadStatus(key: string): AutoStatus | null {
   try {
-    return JSON.parse(localStorage.getItem(STATUS) ?? 'null') as AutoStatus | null
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as AutoStatus | null
   } catch {
     return null
+  }
+}
+export const lastAutoStatus = () => loadStatus(STATUS)
+export function lastGoodStatus(): AutoStatus | null {
+  const last = lastAutoStatus()
+  return loadStatus(LAST_OK) ?? (last?.ok ? last : null)
+}
+
+export function agoText(at: number, now: number): string {
+  const mins = Math.max(0, Math.floor((now - at) / 60_000))
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const h = Math.floor(mins / 60)
+  if (h < 48) return `${h} h ago`
+  return `${Math.floor(h / 24)} days ago`
+}
+
+/** What to show about email checks: the newest one that worked — by the app OR
+ *  in the background (the background ones were never shown, so this said
+ *  "22 h ago" although email had been checked since) — and what went wrong
+ *  if there was a newer try that didn't work. */
+export function describeChecks(
+  good: AutoStatus | null,
+  last: AutoStatus | null,
+  bg: BackgroundStatus | null,
+  now: number,
+): { line: string; problem: string | null } {
+  const inBackground = !!bg && bg.okBy === 'background' && bg.okAt > (good?.at ?? 0)
+  const at = inBackground ? bg.okAt : good?.at ?? 0
+  const text = inBackground ? `${bg.okText} (in the background)` : good?.text
+  const failed = [
+    last && !last.ok ? { at: last.at, why: last.text } : null,
+    bg?.problem ? { at: bg.tryAt, why: bg.problem } : null,
+  ]
+    .filter((x): x is { at: number; why: string } => !!x && x.at > at)
+    .sort((a, b) => b.at - a.at)[0]
+  return {
+    line: at ? `Last check ${agoText(at, now)}: ${text}` : 'Not checked yet.',
+    problem: failed ? `The last try (${agoText(failed.at, now)}) didn’t work: ${failed.why}` : null,
   }
 }
 function saveStatus(st: AutoStatus) {
   try {
     localStorage.setItem(STATUS, JSON.stringify(st))
+    if (st.ok) localStorage.setItem(LAST_OK, JSON.stringify(st))
   } catch {
     /* ignore */
   }
+  window.dispatchEvent(new Event(EMAIL_CHECKED_EVENT))
 }
 
 /** Should this email suggestion go straight into the deadlines? */
@@ -295,6 +339,7 @@ async function runCheck(data: AppData, api: EmailApi, opts: { notify?: boolean }
   } catch {
     /* ignore */
   }
+  await noteAppCheck(msgs.map((m) => m.id))
   saveStatus({ at: Date.now(), ok: true, text: `checked ${msgs.length} emails — ${autoAdded.length} added, ${toReview.length} to review` })
   return { checked: msgs.length, fresh: final, autoAdded, reader, fallbackReason }
 }
